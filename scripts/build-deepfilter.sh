@@ -43,7 +43,7 @@ git -C "$SRC" fetch -q --depth 1 origin "$DFN_COMMIT"
 git -C "$SRC" checkout -q FETCH_HEAD
 
 echo "▸ Compilation de libdf (Rust, release)…"
-( cd "$SRC" && MACOSX_DEPLOYMENT_TARGET=14.0 cargo build --release --locked -p deep_filter \
+( cd "$SRC" && MACOSX_DEPLOYMENT_TARGET=14.0 cargo build --release -p deep_filter \
     --no-default-features --features capi )
 
 mkdir -p "$CACHE"
