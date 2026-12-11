@@ -1,0 +1,191 @@
+# RadWhisper
+
+Dictée vocale médicale **100 % locale** pour macOS (Apple Silicon). C'est une application discrète de barre des menus, qui insère le texte dicté en français **au curseur de n'importe quelle application** : Word, navigateur, logiciel métier, Mail…
+
+- Reconnaissance vocale : **WhisperKit** (`whisper-large-v3-turbo` en CoreML, sur le GPU et le Neural Engine), préchargée en mémoire.
+- Post-traitement en deux niveaux :
+  - niveau 1, déterministe : commandes vocales françaises, lexique, typographie ;
+  - niveau 2, optionnel : petit LLM local avec garde-fous.
+- Push-to-talk au clavier (Option droite par défaut) ou boutons d'un micro de dictée USB (SpeechMike, PowerMic).
+- Modèles de compte rendu avec champs `[...]` navigables, historique en mémoire des 10 dernières dictées, HUD flottant.
+- Aucune donnée vocale ni textuelle ne sort de la machine.
+
+> État : MVP. Ce qui a été vérifié sur le runner Mac mini (M6, sans écran) :
+> - le cœur (50 vérifications) ;
+> - la compilation de l'application ;
+> - une chaîne complète « audio → texte » : environ 0,9 s de transcription pour 10 s de parole, après chauffe.
+>
+> L'interface (raccourcis, collage, HUD, boutons HID) **reste à tester en usage réel** sur votre Mac.
+
+---
+
+## 1. Installation
+
+### Option A — récupérer l'application construite par la CI (le plus simple)
+1. Ouvrez Gitea ▸ `demidias/radwhisper` ▸ **Actions** ▸ dernier run vert ▸ artefact `RadWhisper-<sha>`.
+2. Décompressez l'archive, puis retirez l'attribut de quarantaine (l'application n'est pas notariée) :
+   ```bash
+   xattr -dr com.apple.quarantine ~/Downloads/RadWhisper.app
+   ```
+3. Installez-la :
+   ```bash
+   mv ~/Downloads/RadWhisper.app /Applications/
+   ```
+
+### Option B — compiler sur votre Mac
+Il suffit des **outils en ligne de commande** (`xcode-select --install`, Swift 5.10 ou plus récent) ; Xcode n'est pas nécessaire.
+```bash
+git clone https://gitea.diagstream.fr/demidias/radwhisper.git && cd radwhisper
+```
+```bash
+./scripts/build-app.sh
+```
+```bash
+cp -R dist/RadWhisper.app /Applications/ && open /Applications/RadWhisper.app
+```
+
+### Signature et autorisations (important)
+macOS associe les autorisations (Accessibilité, Micro…) à la **signature** de l'application.
+
+- **Signature « ad hoc »** (par défaut, et celle de la CI) : vous devrez ré-autoriser l'application après chaque nouvelle version.
+- **Certificat local stable** : il évite ces ré-autorisations. Pour le créer, une seule fois :
+  1. Ouvrez **Trousseaux d'accès** ▸ menu *Trousseaux d'accès* ▸ *Assistant de certification* ▸ **Créer un certificat…**
+  2. Nom : `RadWhisper Dev`. Type d'identité : *Racine auto-signée*. Type de certificat : **Signature de code**.
+  3. Construisez ensuite avec ce certificat :
+     ```bash
+     SIGN_IDENTITY="RadWhisper Dev" ./scripts/build-app.sh
+     ```
+
+## 2. Premier lancement
+1. Lancez RadWhisper. Une icône d'onde apparaît dans la barre des menus ; il n'y a pas d'icône dans le Dock.
+2. **Au tout premier lancement**, le modèle (environ 1,6 Go) est téléchargé dans `~/Library/Application Support/RadWhisper/models`, ce qui prend quelques minutes. Les lancements suivants n'accèdent plus au réseau : le modèle se charge en moins d'une seconde.
+3. Accordez les autorisations demandées (aussi accessibles par le menu ▸ *Autorisations*) :
+
+   | Autorisation | Utilité |
+   |---|---|
+   | **Micro** | Enregistrer la dictée |
+   | **Accessibilité** | Raccourci global, `Cmd+V` simulé, lecture du texte avant le curseur, navigation entre champs |
+   | **Surveillance de l'entrée** | Boutons HID d'un micro de dictée USB (uniquement si activés) |
+
+   Après avoir accordé l'Accessibilité, **relancez** l'application.
+4. Pour figer le mode hors ligne, passez `"hors_ligne": true` dans `config.json`.
+
+## 3. Utilisation
+| Action | Par défaut |
+|---|---|
+| Dicter (push-to-talk) | **maintenir Option droite**, parler, relâcher |
+| Annuler pendant l'écoute | `Échap` |
+| Champ `[...]` suivant / précédent | `Ctrl+Option+N` / `Ctrl+Option+P` |
+| Re-coller la dernière dictée | `Ctrl+Option+V` |
+
+Une combinaison avec Option droite (par exemple `Option+E` pour « ´ ») annule la dictée : vos raccourcis clavier habituels continuent de fonctionner.
+
+Fonctionnement :
+- Le texte est collé via le presse-papiers, qui est ensuite restauré. Le contenu temporaire est marqué « transitoire » pour que les gestionnaires de presse-papiers l'ignorent.
+- Si vous changez d'application pendant la transcription, rien n'est collé : le texte reste dans **menu ▸ Historique**, où un clic le copie.
+- L'espace initial et la majuscule s'adaptent au texte qui précède le curseur (« …normal, » + « La rate » → « …normal, la rate »).
+
+### Commandes vocales
+| Dites | Résultat |
+|---|---|
+| virgule · point · point final | `,` `.` |
+| point-virgule · deux-points | `;` `:` (avec espace insécable) |
+| point d'interrogation · point d'exclamation · points de suspension | `?` `!` `…` |
+| à la ligne · nouvelle ligne | retour à la ligne |
+| nouveau paragraphe | ligne vide |
+| ouvrez / fermez la parenthèse | `(` `)` |
+| ouvrez / fermez les guillemets | `« »` |
+| tiret | `- ` en début de ligne (puce), ` – ` ailleurs |
+| barre oblique | `/` |
+
+« Point » seul n'est pas converti quand il s'agit du nom commun (« le point de ponction », « point culminant »).
+
+Ponctuation automatique de Whisper (`ponctuation_whisper` = `"auto"`) :
+- si vous dictez la ponctuation, celle que Whisper ajoute de lui-même est retirée ;
+- sinon, elle est conservée.
+
+Les hésitations (« euh », « hum ») sont supprimées.
+
+### Modèles (macros)
+Dites **« insérer modèle *nom* »**, par exemple « insérer modèle écho abdo normale ». Le modèle est collé, puis son premier champ `[...]` est sélectionné : dictez directement pour le remplir, puis passez au champ suivant avec `Ctrl+Option+N`.
+
+- Les modèles sont des fichiers `~/Library/Application Support/RadWhisper/macros/<nom>.txt`.
+- Une première ligne facultative `# alias: écho abdo, échographie abdominale` déclare d'autres noms. La reconnaissance tolère approximations, abréviations et accords.
+- Ils sont aussi insérables depuis **menu ▸ Modèles**.
+
+### Lexique (`lexique.json`)
+- `vocabulaire` : termes spécialisés transmis à Whisper comme amorce, pour mieux les reconnaître. Les acronymes y gardent leur casse (`IRM`, `BI-RADS`).
+- `remplacements` : corrections systématiques, par exemple `"bi rads": "BI-RADS"` ou `"hypo échogène": "hypoéchogène"`.
+- `regex` : règles avancées, par exemple `"(\\d+) millimètres"` → `"$1 mm"`. **Sécurité** : une règle qui ferait disparaître ou modifierait un chiffre est ignorée.
+
+### Profils par application
+Dans `config.json`, la section `"profils"` adapte le traitement à l'application au premier plan, désignée par son identifiant de bundle :
+```json
+"profils": {
+  "com.microsoft.Word": { "style": "compte_rendu", "llm_actif": true },
+  "com.apple.mail":     { "style": "courrier" }
+}
+```
+Pour connaître l'identifiant d'une application :
+```bash
+osascript -e 'id of app "Microsoft Word"'
+```
+
+## 4. Niveau 2 : LLM local (optionnel)
+Le nettoyage par LLM (hésitations, répétitions, faux départs) passe par un serveur **local** compatible OpenAI. RadWhisper refuse toute adresse autre que `127.0.0.1` ou `localhost`.
+```bash
+python3 -m pip install mlx-lm
+```
+```bash
+mlx_lm.server --model mlx-community/Qwen2.5-7B-Instruct-4bit --port 8080
+```
+Activez-le ensuite par **menu ▸ Mise en forme par LLM local**, ou avec `"actif": true` dans `[llm]`.
+
+- **Garde-fous** : la sortie du LLM est rejetée, et le texte du niveau 1 conservé, si un chiffre, une négation (pas, sans, absence…) ou une latéralité (droite/gauche) change, ou si la longueur varie de façon suspecte.
+- **Latence** : comptez 1 à 4 s de plus avec un modèle 7B. `Qwen2.5-3B-Instruct-4bit` est environ deux fois plus rapide.
+- **Test sans dicter** :
+  ```bash
+  dist/radwhisper-cli llm "euh le foie est euh normal"
+  ```
+
+## 5. Micro de dictée USB (SpeechMike, PowerMic)
+1. Choisir le micro pour l'audio : `"audio": { "peripherique": "SpeechMike" }` (une partie de son nom suffit).
+2. Trouver les identifiants : **menu ▸ Périphériques USB/HID connectés…** affiche `vendor_id` et `product_id`.
+3. Renseigner la section `hid` de `config.json` (`"actif": true`, `vendor_id`, `product_id`), recharger la configuration, puis choisir **menu ▸ Identifier les boutons du micro USB…** et presser chaque bouton. Le HUD affiche son code, par exemple `0xff00:0x3 = 1`.
+4. Associer chaque code à une action :
+   ```json
+   "boutons": { "0xff00:0x3": "dicter", "0xff00:0x5": "champ_suivant", "0xff00:0x6": "champ_precedent" }
+   ```
+   Actions disponibles : `dicter` (maintenir), `bascule`, `champ_suivant`, `champ_precedent`, `annuler`, `recoller`.
+
+Si votre micro est configuré en mode « clavier » (ses boutons envoient des touches F), utilisez plutôt ces touches dans `"raccourcis"`, par exemple `"dicter": "f13"`. `"exclusif": true` empêche les boutons d'envoyer en plus leurs touches au système.
+
+## 6. Outil en ligne de commande (diagnostic)
+| Commande | Rôle |
+|---|---|
+| `dist/radwhisper-cli texte "foie normal virgule rate normale point"` | post-traitement seul |
+| `dist/radwhisper-cli fichier dictee.m4a --repeter 3` | transcription d'un fichier et mesure de latence |
+| `dist/radwhisper-cli telecharger` | pré-téléchargement du modèle |
+| `dist/radwhisper-cli llm "texte"` | test du niveau 2 |
+
+## 7. Développement
+```
+Sources/RadWhisperCore/    logique pure (commandes, typographie, lexique, modèles, garde-fous) — compile aussi sous Linux
+Sources/RadWhisperEngine/  WhisperKit, client LLM local, fichiers de configuration
+Sources/RadWhisper/        application : barre des menus, raccourcis, micro, collage, accessibilité, HUD, HID
+Sources/radwhisper-cli/    outil de diagnostic
+Tests/RadWhisperCoreChecks vérifications : swift run rw-checks
+Defaults/                  config.json, lexique.json, macros/ (copiés au premier lancement)
+.gitea/workflows/ci.yml    CI sur le runner macOS : vérifications, build, test audio de bout en bout, artefact
+```
+Lancer les vérifications :
+```bash
+swift run rw-checks
+```
+Choix d'architecture : voir [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## 8. Confidentialité
+- La transcription et le post-traitement se font sur la machine. Le seul accès réseau est le **téléchargement initial du modèle** (Hugging Face), à désactiver ensuite avec `hors_ligne`.
+- Le LLM n'est joignable qu'en boucle locale.
+- Le texte dicté n'est **jamais journalisé** (`journaliser_texte` est à `false` par défaut), et l'historique reste en mémoire.
+- L'audio n'est jamais écrit sur disque.

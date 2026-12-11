@@ -33,5 +33,5 @@ codesign --force --sign "$IDENTITY" --identifier fr.radwhisper.cli dist/radwhisp
 codesign --force --deep --sign "$IDENTITY" --identifier fr.radwhisper.app "$APP"
 codesign --verify --verbose=1 "$APP"
 
-echo "✓ $APP"
+echo "✓ $APP ($(du -sh "$APP" | cut -f1))"
 echo "  Installer :  cp -R $APP /Applications/ && open /Applications/RadWhisper.app"
