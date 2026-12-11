@@ -1,3 +1,4 @@
+import CoreML
 import Foundation
 import WhisperKit
 
@@ -23,6 +24,21 @@ public enum TranscriberError: LocalizedError {
 public actor Transcriber {
     private var pipe: WhisperKit?
     private var loadedModel: String?
+    private var loadedCompute: Compute?
+
+    /// Composants de calcul : "neural" (moteur neuronal) ou "gpu".
+    public struct Compute: Equatable, Sendable {
+        public var encoder: String
+        public var decoder: String
+        public init(encoder: String = "neural", decoder: String = "neural") {
+            self.encoder = encoder
+            self.decoder = decoder
+        }
+        static func units(_ s: String) -> MLComputeUnits { s == "gpu" ? .cpuAndGPU : .cpuAndNeuralEngine }
+        var options: ModelComputeOptions {
+            ModelComputeOptions(audioEncoderCompute: Self.units(encoder), textDecoderCompute: Self.units(decoder))
+        }
+    }
 
     public init() {}
 
@@ -51,9 +67,9 @@ public actor Transcriber {
     }
 
     public func load(
-        model: String, offline: Bool, progress: (@Sendable (LoadStep) -> Void)? = nil
+        model: String, offline: Bool, compute: Compute = Compute(), progress: (@Sendable (LoadStep) -> Void)? = nil
     ) async throws {
-        if loadedModel == model, pipe != nil { return }
+        if loadedModel == model, loadedCompute == compute, pipe != nil { return }
         pipe = nil
         let base = Self.modelsDirectory
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
@@ -84,6 +100,7 @@ public actor Transcriber {
             downloadBase: base,
             modelFolder: folder,
             tokenizerFolder: tokenizerFolder,
+            computeOptions: compute.options,
             verbose: false,
             logLevel: .error,
             prewarm: true,
@@ -99,6 +116,7 @@ public actor Transcriber {
             decodeOptions: Self.options(language: "fr", prompt: nil, pipe: p))
         pipe = p
         loadedModel = model
+        loadedCompute = compute
     }
 
     static func options(language: String, prompt: String?, pipe: WhisperKit) -> DecodingOptions {

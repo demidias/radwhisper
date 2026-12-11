@@ -193,6 +193,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
 
         menu.addItem(item("Atelier d'entraînement…", #selector(openWorkshop)))
+        menu.addItem(item("Vitesse : \(controller.speedOverride == nil ? "réglage par défaut" : "réglage optimisé") — optimiser…",
+                          #selector(openTraining)))
         menu.addItem(.separator())
         let speller = controller.config.lexicon.speller
         menu.addItem(item(s.postprocess.orthographeMedicale
@@ -266,6 +268,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func openWorkshop() { workshop.show() }
     @objc private func openCorpus() { workshop.show(tab: .corpus) }
     @objc private func openData() { workshop.show(tab: .data) }
+    @objc private func openTraining() { workshop.show(tab: .training) }
 
     @objc private func selectMicrophone(_ sender: NSMenuItem) {
         controller.selectMicrophone(sender.representedObject as? String ?? "")

@@ -150,6 +150,7 @@ final class DictationController {
         let s = settings.stt
         let model = ModelCatalog.activeModel(configured: s.modele)
         activeModel = model
+        let compute = currentCompute
         let t0 = Date()
         // Étape courante + temps écoulé, rafraîchis chaque seconde
         final class Box: @unchecked Sendable { var text = "Chargement du modèle de reconnaissance…" }
@@ -165,7 +166,7 @@ final class DictationController {
             defer { timer.invalidate() }
             _ = await previous?.value  // un seul chargement à la fois
             do {
-                try await transcriber.load(model: model, offline: s.horsLigne) { p in
+                try await transcriber.load(model: model, offline: s.horsLigne, compute: compute) { p in
                     let text: String
                     switch p {
                     case .downloading(let f):
@@ -216,10 +217,12 @@ final class DictationController {
 
     func reloadConfig() {
         let oldModel = settings.stt.modele
+        let oldCompute = currentCompute
         config = ConfigStore.load()
         history.capacity = settings.general.tailleHistorique
         applyRuntimeSettings()
-        if settings.stt.modele != oldModel, ModelCatalog.activeModel(configured: settings.stt.modele) != activeModel {
+        if (settings.stt.modele != oldModel && ModelCatalog.activeModel(configured: settings.stt.modele) != activeModel)
+            || currentCompute != oldCompute {
             loadModel()
         } else {
             hud.show(.info, config.warnings.first ?? "Configuration rechargée", autoHide: 2)
@@ -361,7 +364,7 @@ final class DictationController {
         let s = settings
         let raw: String
         do {
-            let prompt = s.stt.vocabulaireCommePrompt ? config.lexicon.whisperPrompt() : nil
+            let prompt = whisperPrompt
             raw = try await transcriber.transcribe(audio, language: s.stt.langue, prompt: prompt)
         } catch {
             hud.show(.warning, error.localizedDescription, autoHide: 4)
@@ -568,8 +571,9 @@ final class DictationController {
     }
 
     private func streamPrompt(_ st: StreamSession) -> String? {
-        let vocab = settings.stt.vocabulaireCommePrompt ? config.lexicon.whisperPrompt() : nil
-        return SpeechSegmenter.prompt(vocabulary: vocab, previous: st.text)
+        let limit = speed.promptMax
+        guard limit > 0 else { return nil }
+        return SpeechSegmenter.prompt(vocabulary: whisperPrompt, previous: st.text, maxPrevious: min(200, limit))
     }
 
     private func streamPreview(_ audio: [Float], _ st: StreamSession) async {
@@ -678,6 +682,58 @@ final class DictationController {
                 hud.show(.done, String(format: "%.0f ms", ms), autoHide: 0.9)
             }
         }
+    }
+
+    // MARK: - Vitesse
+
+    /// Réglage optimisé choisi dans l'atelier (nil = config.json).
+    var speedOverride: AppSettings.SpeedChoice? {
+        get {
+            UserDefaults.standard.data(forKey: "vitesse.reglage")
+                .flatMap { try? JSONDecoder().decode(AppSettings.SpeedChoice.self, from: $0) }
+        }
+        set {
+            if let v = newValue, let d = try? JSONEncoder().encode(v) { UserDefaults.standard.set(d, forKey: "vitesse.reglage") }
+            else { UserDefaults.standard.removeObject(forKey: "vitesse.reglage") }
+        }
+    }
+
+    var speed: AppSettings.SpeedChoice { settings.stt.speed(override: speedOverride) }
+
+    private var currentCompute: Transcriber.Compute {
+        Transcriber.Compute(encoder: speed.encodeur, decoder: speed.decodeur)
+    }
+
+    /// Vocabulaire donné à Whisper avant chaque dictée.
+    var whisperPrompt: String? { prompt(maxCharacters: speed.promptMax) }
+
+    func prompt(maxCharacters: Int) -> String? {
+        maxCharacters > 0 ? config.lexicon.whisperPrompt(maxCharacters: maxCharacters) : nil
+    }
+
+    /// Applique un réglage de vitesse (nil = revenir à config.json).
+    func applySpeed(_ choice: AppSettings.SpeedChoice?) {
+        let before = currentCompute
+        speedOverride = choice
+        if currentCompute != before { loadModel() }
+        hud.show(.info, "Vitesse : \(speed.label)", autoHide: 3)
+    }
+
+    /// Optimiseur : recharge le modèle avec d'autres composants de calcul
+    /// (le moteur doit être réservé par beginExclusive).
+    func loadComputeForBenchmark(_ c: Transcriber.Compute) async throws {
+        try await transcriber.load(model: activeModel, offline: settings.stt.horsLigne, compute: c)
+    }
+
+    /// Optimiseur : revient aux composants du réglage en vigueur.
+    func restoreComputeAfterBenchmark() async {
+        try? await transcriber.load(model: activeModel, offline: settings.stt.horsLigne, compute: currentCompute)
+    }
+
+    /// Optimiseur : transcription niveau 1 avec un vocabulaire donné.
+    func transcribeForBenchmark(_ audio: [Float], promptMax: Int) async throws -> String {
+        let raw = try await transcriber.transcribe(audio, language: settings.stt.langue, prompt: prompt(maxCharacters: promptMax))
+        return TextPipeline(lexicon: config.lexicon).process(raw, settings: settings.effective(for: nil))
     }
 
     // MARK: - Micro
@@ -899,7 +955,7 @@ final class DictationController {
         }
         state = .processing
         defer { state = .ready }
-        let prompt = settings.stt.vocabulaireCommePrompt ? config.lexicon.whisperPrompt() : nil
+        let prompt = whisperPrompt
         let raw = try await transcriber.transcribe(audio, language: settings.stt.langue, prompt: prompt)
         let processed = TextPipeline(lexicon: config.lexicon).process(raw, settings: settings.effective(for: nil))
         return WorkshopTake(audio: audio, rawAudio: recorder.lastRaw, raw: raw, processed: processed, seconds: seconds)
@@ -920,7 +976,7 @@ final class DictationController {
 
     /// Transcription d'un audio déjà nettoyé, niveau 1 comme dans l'atelier.
     func transcribeForComparison(_ audio: [Float]) async throws -> String {
-        let prompt = settings.stt.vocabulaireCommePrompt ? config.lexicon.whisperPrompt() : nil
+        let prompt = whisperPrompt
         let raw = try await transcriber.transcribe(audio, language: settings.stt.langue, prompt: prompt)
         return TextPipeline(lexicon: config.lexicon).process(raw, settings: settings.effective(for: nil))
     }

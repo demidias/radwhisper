@@ -28,7 +28,14 @@
     // Appui plus court que ceci (secondes) : ignoré
     "duree_min": 0.35,
     // Niveau RMS sous lequel l'enregistrement est considéré comme silencieux
-    "seuil_silence": 0.004
+    "seuil_silence": 0.004,
+    // Vitesse (aussi : atelier ▸ Entraînement ▸ Optimiser la vitesse, qui mesure sur votre banc d'essai)
+    // Longueur maximale du vocabulaire donné à Whisper avant chaque dictée (0 = aucun) :
+    // plus court = plus rapide ; l'orthographe médicale corrige ensuite les termes
+    "prompt_max_caracteres": 600,
+    // Composants de calcul : "neural" (moteur neuronal) ou "gpu"
+    "calcul_encodeur": "neural",
+    "calcul_decodeur": "neural"
   },
 
   "audio": {

@@ -703,6 +703,154 @@ final class WorkshopModel: ObservableObject {
 
     func cancelBench() { benchTask?.cancel() }
 
+    // MARK: - Optimisation de la vitesse
+
+    struct SpeedResult: Identifiable {
+        let id: AppSettings.SpeedChoice
+        /// Temps moyen de transcription d'un exemple (s)
+        let seconds: Double
+        let wer: Double
+        let graves: Int
+        var acceptable = true
+        var isCurrent = false
+    }
+
+    @Published private(set) var speedResults: [SpeedResult] = []
+    @Published private(set) var speedRunning = false
+    @Published private(set) var speedProgress: Double = 0
+    @Published private(set) var speedStatus = ""
+    private var speedTask: Task<Void, Never>?
+
+    /// Réglage le plus rapide sans plus d'erreurs ni plus d'erreurs graves
+    /// que le réglage actuel (nil si aucun n'est nettement plus rapide).
+    var bestSpeed: SpeedResult? {
+        guard let current = speedResults.first(where: \.isCurrent) else { return nil }
+        let best = speedResults.filter(\.acceptable).min { $0.seconds < $1.seconds }
+        guard let best, !best.isCurrent, best.seconds < current.seconds * 0.95 else { return nil }
+        return best
+    }
+
+    var currentSpeed: AppSettings.SpeedChoice { controller.speed }
+
+    /// Retranscrit le banc d'essai avec plusieurs réglages et mesure, pour
+    /// chacun, le temps, les erreurs et les erreurs graves.
+    func optimizeSpeed() {
+        guard !speedRunning else { return }
+        let bench = benchSamples
+        guard bench.count >= 5 else {
+            message = "Créez d'abord le banc d'essai (onglet Données) : l'optimisation s'y mesure."
+            return
+        }
+        guard controller.beginExclusive() else {
+            message = "Le moteur est occupé (dictée en cours ou modèle en chargement)."
+            return
+        }
+        speedRunning = true
+        speedResults = []
+        speedProgress = 0
+        speedStatus = "Préparation du son…"
+        let lexicon = CriticalErrors.lexiconWords(controller.config.lexicon.terms)
+        let current = controller.speed
+        speedTask = Task {
+            defer {
+                controller.endExclusive()
+                speedRunning = false
+            }
+            let dir = await prepareCleanedAudio(bench)
+            let audios: [(TrainingSample, [Float])] = bench.compactMap { s in
+                let url = dir?.appendingPathComponent("\(s.id.uuidString).wav") ?? store.audioURL(s.id)
+                guard let d = try? Data(contentsOf: url), let a = WAVFile.decode(d) else { return nil }
+                return (s, a)
+            }
+            guard !audios.isEmpty else { speedStatus = "Audio du banc illisible"; return }
+
+            // 1. Longueur du vocabulaire, avec les composants actuels
+            let candidates = [current.promptMax, 200, 0]
+            let prompts = candidates.enumerated().filter { i, p in !candidates[..<i].contains(p) }.map(\.element)
+            var plan: [AppSettings.SpeedChoice] = prompts.map {
+                AppSettings.SpeedChoice(promptMax: $0, encodeur: current.encodeur, decodeur: current.decodeur)
+            }
+            let total = Double(plan.count + 3)
+            var step = 0.0
+
+            func measure(_ c: AppSettings.SpeedChoice) async -> SpeedResult? {
+                do {
+                    speedStatus = "\(c.label) : chargement…"
+                    try await controller.loadComputeForBenchmark(.init(encoder: c.encodeur, decoder: c.decodeur))
+                } catch {
+                    speedStatus = "\(c.label) : impossible (\(error.localizedDescription))"
+                    return nil
+                }
+                // Chauffe : la première transcription n'est pas chronométrée
+                _ = try? await controller.transcribeForBenchmark(audios[0].1, promptMax: c.promptMax)
+                var elapsed = 0.0, errors = 0.0, graves = 0
+                for (i, (sample, audio)) in audios.enumerated() {
+                    if Task.isCancelled { return nil }
+                    speedStatus = "\(c.label) : \(i + 1)/\(audios.count)"
+                    let t0 = Date()
+                    let text = (try? await controller.transcribeForBenchmark(audio, promptMax: c.promptMax)) ?? ""
+                    elapsed += Date().timeIntervalSince(t0)
+                    errors += TextMetrics.wordErrorRate(reference: sample.texteEcrit, hypothesis: text)
+                    graves += CriticalErrors.analyze(reference: sample.texteEcrit, hypothesis: text, lexicon: lexicon).erreurs.count
+                    speedProgress = (step + Double(i + 1) / Double(audios.count)) / total
+                }
+                step += 1
+                let n = Double(audios.count)
+                return SpeedResult(id: c, seconds: elapsed / n, wer: errors / n, graves: graves, isCurrent: c == current)
+            }
+
+            var results: [SpeedResult] = []
+            for c in plan {
+                guard let r = await measure(c) else { if Task.isCancelled { break } else { continue } }
+                results.append(r)
+                speedResults = Self.mark(results)
+            }
+            // 2. Composants de calcul, avec le meilleur vocabulaire acceptable
+            if !Task.isCancelled, let bestPrompt = Self.mark(results).filter(\.acceptable).min(by: { $0.seconds < $1.seconds })?.id.promptMax {
+                let other = { (s: String) in s == "gpu" ? "neural" : "gpu" }
+                plan = [
+                    .init(promptMax: bestPrompt, encodeur: other(current.encodeur), decodeur: current.decodeur),
+                    .init(promptMax: bestPrompt, encodeur: current.encodeur, decodeur: other(current.decodeur)),
+                    .init(promptMax: bestPrompt, encodeur: other(current.encodeur), decodeur: other(current.decodeur)),
+                ]
+                for c in plan {
+                    if Task.isCancelled { break }
+                    guard let r = await measure(c) else { continue }
+                    results.append(r)
+                    speedResults = Self.mark(results)
+                }
+            }
+            await controller.restoreComputeAfterBenchmark()
+            speedProgress = 1
+            if Task.isCancelled {
+                speedStatus = "Optimisation arrêtée"
+            } else if let b = bestSpeed, let cur = speedResults.first(where: \.isCurrent) {
+                speedStatus = String(format: "Plus rapide sans perte : %.0f ms au lieu de %.0f ms par exemple",
+                                     b.seconds * 1000, cur.seconds * 1000)
+            } else {
+                speedStatus = "Votre réglage actuel est déjà le plus rapide sans perte de qualité."
+            }
+        }
+    }
+
+    /// Acceptable : pas plus d'erreurs (tolérance d'arrondi) ni plus
+    /// d'erreurs graves que le réglage actuel.
+    static func mark(_ results: [SpeedResult]) -> [SpeedResult] {
+        guard let cur = results.first(where: \.isCurrent) else { return results }
+        return results.map { r in
+            var r = r
+            r.acceptable = r.wer <= cur.wer + 0.0005 && r.graves <= cur.graves
+            return r
+        }
+    }
+
+    func cancelSpeedOptimization() { speedTask?.cancel() }
+
+    func applySpeed(_ c: AppSettings.SpeedChoice?) {
+        controller.applySpeed(c)
+        objectWillChange.send()
+    }
+
     func useModel(_ name: String?) {
         controller.selectModel(name)
         objectWillChange.send()

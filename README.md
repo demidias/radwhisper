@@ -214,6 +214,13 @@ Au premier entraînement, un environnement Python isolé (~4 Go : Python 3.11, P
 
 En ligne de commande : `training/run.sh` (options : `--help`), `radwhisper-cli modeles`, `radwhisper-cli fichier audio.wav --modele perso-…`.
 
+### Optimiser la vitesse
+**Atelier ▸ Entraînement ▸ Optimiser la vitesse** (banc d'essai nécessaire) retranscrit le banc d'essai avec plusieurs réglages et mesure pour chacun le temps moyen, le taux de mots erronés et les erreurs graves :
+1. longueur du vocabulaire donné à Whisper avant chaque dictée (actuelle, 200 caractères, aucun) : Whisper le relit avant d'écrire, c'est souvent le premier gisement de temps ;
+2. avec le meilleur vocabulaire, encodeur et décodeur sur le moteur neuronal ou sur le GPU.
+
+Le réglage le plus rapide **qui ne fait ni plus d'erreurs ni plus d'erreurs graves** que l'actuel est proposé ; rien ne change sans votre accord (**Utiliser le réglage le plus rapide**, ou **Revenir au réglage par défaut**). Équivalent dans `config.json ▸ stt` : `prompt_max_caracteres`, `calcul_encodeur`, `calcul_decodeur`.
+
 ## 6 bis. IA externe (Claude) — à la demande
 Pour la génération et l'amélioration de comptes rendus, et la correction de texte, RadWhisper peut appeler l'API Claude d'Anthropic (modèle par défaut `claude-haiku-5-5`, réglable dans `config.json` ▸ `ia_externe`).
 1. **Clé API** : créer une clé sur console.anthropic.com, puis **menu ▸ IA externe ▸ Clé API…**. Elle est rangée dans le Trousseau macOS.

@@ -17,7 +17,7 @@ func usage() -> Never {
     print("""
     Usage :
       radwhisper-cli texte "<phrase dictée>" [--app <bundle-id>] [--avant "<texte avant le curseur>"]
-      radwhisper-cli fichier <audio> [--repeter N] [--app <bundle-id>] [--modele <nom>] [--bruit aucun|doux|fort|deepfilter] [--continu [--pause ms]]   (macOS)
+      radwhisper-cli fichier <audio> [--repeter N] [--app <bundle-id>] [--modele <nom>] [--bruit aucun|doux|fort|deepfilter] [--continu [--pause ms]] [--vocabulaire N]   (macOS)
       radwhisper-cli echantillon <audio> "<texte écrit>" [--sans-ponctuation]          (macOS)
       radwhisper-cli modeles                                                          (macOS)
       radwhisper-cli ia corriger|ameliorer "<texte>"                                  (macOS, IA externe)
@@ -170,7 +170,11 @@ case "fichier":
         }
         print(String(format: "Audio : %.2f s, nettoyage (%@) %.1f ms", Double(audio.count) / 16_000,
                      cleanup.noiseReduction.rawValue, Date().timeIntervalSince(tc) * 1000))
-        let prompt = ctx.settings.stt.vocabulaireCommePrompt ? ctx.lexicon.whisperPrompt() : nil
+        // Vocabulaire donné à Whisper : config.json, ou --vocabulaire <caractères> (0 = aucun)
+        let promptMax = Int(option("--vocabulaire", in: args) ?? "")
+            ?? (ctx.settings.stt.vocabulaireCommePrompt ? ctx.settings.stt.promptMaxCaracteres : 0)
+        let prompt = promptMax > 0 ? ctx.lexicon.whisperPrompt(maxCharacters: promptMax) : nil
+        print("Vocabulaire donné à Whisper : \(prompt?.count ?? 0) caractères")
         if args.contains("--continu") {
             // Dictée au fil de l'eau simulée : l'audio arrive par tranches de 250 ms
             let c = ctx.settings.dicteeContinue

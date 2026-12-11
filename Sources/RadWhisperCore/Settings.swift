@@ -39,9 +39,43 @@ public struct AppSettings: Codable, Sendable, Equatable {
         public var vocabulaireCommePrompt = true
         public var dureeMin = 0.35
         public var seuilSilence = 0.004
+        /// Longueur maximale (caractères) du vocabulaire donné à Whisper ; 0 = aucun
+        public var promptMaxCaracteres = 600
+        /// "neural" (moteur neuronal) ou "gpu" (processeur graphique)
+        public var calculEncodeur = "neural"
+        public var calculDecodeur = "neural"
         enum CodingKeys: String, CodingKey {
             case modele, langue, horsLigne = "hors_ligne", vocabulaireCommePrompt = "vocabulaire_comme_prompt"
             case dureeMin = "duree_min", seuilSilence = "seuil_silence"
+            case promptMaxCaracteres = "prompt_max_caracteres"
+            case calculEncodeur = "calcul_encodeur", calculDecodeur = "calcul_decodeur"
+        }
+
+        /// Réglage de vitesse effectif (config.json, sauf réglage optimisé choisi dans l'atelier).
+        public func speed(override: SpeedChoice?) -> SpeedChoice {
+            override ?? SpeedChoice(promptMax: vocabulaireCommePrompt ? promptMaxCaracteres : 0,
+                                    encodeur: calculEncodeur, decodeur: calculDecodeur)
+        }
+    }
+
+    /// Réglages qui influent sur la vitesse de reconnaissance.
+    public struct SpeedChoice: Codable, Sendable, Equatable, Hashable {
+        /// Vocabulaire donné à Whisper (caractères ; 0 = aucun)
+        public var promptMax: Int
+        /// "neural" ou "gpu"
+        public var encodeur: String
+        public var decodeur: String
+
+        public init(promptMax: Int, encodeur: String, decodeur: String) {
+            self.promptMax = promptMax
+            self.encodeur = encodeur
+            self.decodeur = decodeur
+        }
+
+        public var label: String {
+            let p = promptMax == 0 ? "sans vocabulaire" : "vocabulaire \(promptMax) car."
+            func u(_ s: String) -> String { s == "gpu" ? "GPU" : "moteur neuronal" }
+            return "\(p) · encodeur \(u(encodeur)) · décodeur \(u(decodeur))"
         }
     }
 

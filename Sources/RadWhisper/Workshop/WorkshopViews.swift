@@ -400,6 +400,60 @@ struct BenchBox: View {
     }
 }
 
+struct SpeedBox: View {
+    @ObservedObject var model: WorkshopModel
+
+    var body: some View {
+        GroupBox("Vitesse de reconnaissance : optimiser sans perte de qualité") {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Réglage actuel : \(model.currentSpeed.label). L'optimisation retranscrit le banc d'essai avec plusieurs réglages (longueur du vocabulaire donné à Whisper, moteur neuronal ou GPU) et retient le plus rapide qui ne fait ni plus d'erreurs ni plus d'erreurs graves. Durée : 5 à 15 min ; la dictée est indisponible pendant ce temps.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    if model.speedRunning {
+                        ProgressView(value: model.speedProgress).frame(width: 220)
+                        Text(model.speedStatus).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        Button("Arrêter") { model.cancelSpeedOptimization() }
+                    } else {
+                        Button("Optimiser la vitesse") { model.optimizeSpeed() }
+                            .disabled(model.benchSamples.count < 5)
+                        if model.benchSamples.count < 5 {
+                            Text("Créez d'abord le banc d'essai.").font(.caption).foregroundStyle(.secondary)
+                        } else if !model.speedStatus.isEmpty {
+                            Text(model.speedStatus).font(.caption).foregroundStyle(.secondary)
+                        }
+                        if model.controller.speedOverride != nil {
+                            Button("Revenir au réglage par défaut") { model.applySpeed(nil) }
+                        }
+                    }
+                }
+                if !model.speedResults.isEmpty {
+                    Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 2) {
+                        GridRow {
+                            Text("Réglage"); Text("Temps / exemple"); Text("Mots erronés"); Text("Erreurs graves"); Text("")
+                        }
+                        .font(.caption.bold())
+                        ForEach(model.speedResults) { r in
+                            GridRow {
+                                Text(r.id.label + (r.isCurrent ? " (actuel)" : "")).lineLimit(1)
+                                Text(String(format: "%.0f ms", r.seconds * 1000)).monospacedDigit()
+                                Text(String(format: "%.1f %%", r.wer * 100)).monospacedDigit()
+                                Text("\(r.graves)").monospacedDigit()
+                                Text(r.acceptable ? (model.bestSpeed?.id == r.id ? "★ le plus rapide sans perte" : "") : "qualité moindre")
+                                    .foregroundStyle(r.acceptable ? Color.green : Color.orange)
+                            }
+                            .font(.caption)
+                        }
+                    }
+                    if let b = model.bestSpeed, !model.speedRunning, b.id != model.currentSpeed {
+                        Button("Utiliser le réglage le plus rapide (\(b.id.label))") { model.applySpeed(b.id) }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
 /// « côté : droit → gauche », « chiffre : 12 → (omis) »…
 struct CriticalErrorList: View {
     let errors: [CriticalErrors.Erreur]
@@ -521,6 +575,8 @@ struct TrainingTab: View {
                 }
 
                 models
+
+                SpeedBox(model: model)
 
                 DisclosureGroup("Journal technique") {
                     ScrollView {
