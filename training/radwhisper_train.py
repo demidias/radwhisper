@@ -406,7 +406,7 @@ def main() -> None:
             shutil.copy2(hf_dir / f, dest / f)
     result["installe"] = True
     result["duree_min"] = round((time.time() - t_start) / 60, 1)
-    (dest / "rapport.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), "utf-8")
+    (dest / "rapport.json").write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", "utf-8")
     (models_dir / f"{name}.chemin").write_text(str(dest), "utf-8")
     shutil.rmtree(hf_dir, ignore_errors=True)
     shutil.rmtree(coreml_dir, ignore_errors=True)
