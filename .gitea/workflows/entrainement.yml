@@ -55,15 +55,38 @@ jobs:
           PHRASES
           ls "$RADWHISPER_DIR/entrainement/echantillons" | wc -l
 
-      - name: Entraînement + conversion (whisper-tiny)
+      - name: Banc d'essai et audio « nettoyé »
         run: |
-          ./training/run.sh --base openai/whisper-tiny --min-echantillons 8 --max-steps 12 \
-            --batch 4 --installer-toujours --nom perso-ci
+          # 5 exemples réservés au banc d'essai (comme le bouton de l'atelier)
+          python3 - <<'PY'
+          import json, os, pathlib
+          d = pathlib.Path(os.environ["RADWHISPER_DIR"]) / "entrainement" / "echantillons"
+          for m in sorted(d.glob("*.json"))[:5]:
+              meta = json.loads(m.read_text()); meta["banc"] = True; m.write_text(json.dumps(meta))
+          PY
+          mkdir -p /tmp/rw-propre && cp "$RADWHISPER_DIR"/entrainement/echantillons/*.wav /tmp/rw-propre/
+
+      - name: Entraînement avec échec simulé de la conversion
+        run: |
+          set +e
+          RW_TEST_ECHEC_CONVERSION=1 ./training/run.sh --base openai/whisper-tiny --min-echantillons 8 \
+            --max-steps 12 --batch 4 --installer-toujours --nom perso-ci --audio-nettoye /tmp/rw-propre | tee /tmp/rw-train.txt
+          code=${PIPESTATUS[0]}
+          set -e
+          [ "$code" -ne 0 ] || { echo "l'échec simulé n'a pas eu lieu"; exit 1; }
+          grep -q "de contrôle (banc d’essai)" /tmp/rw-train.txt
+          grep -q "nettoyés comme en dictée" /tmp/rw-train.txt
+          grep -q "mots critiques" /tmp/rw-train.txt
+
+      - name: Reprise de la conversion seule
+        run: |
+          ./training/run.sh --conversion-seule
 
       - name: Le modèle personnalisé se charge et transcrit
         run: |
           CLI="$(swift build -c release --arch arm64 --show-bin-path)/radwhisper-cli"
           ls -la "$RADWHISPER_DIR/models/perso-ci"
           cat "$RADWHISPER_DIR/models/perso-ci/rapport.json"
+          grep -q '"graves_apres"' "$RADWHISPER_DIR/models/perso-ci/rapport.json"
           "$CLI" modeles
           "$CLI" fichier /tmp/rw-ech-1.aiff --modele perso-ci

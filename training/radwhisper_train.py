@@ -493,6 +493,8 @@ def convert_and_install(hf_dir: Path, work: Path, models_dir: Path, name: str, r
     global CHILD
     # 7. Conversion CoreML ------------------------------------------------
     emit("conversion", 0, "Conversion pour la puce Apple (CoreML)…")
+    if os.environ.get("RW_TEST_ECHEC_CONVERSION"):   # test de la reprise (CI)
+        fail("Échec simulé de la conversion (RW_TEST_ECHEC_CONVERSION).")
     coreml_dir = work / "coreml"
     shutil.rmtree(coreml_dir, ignore_errors=True)
     log_path = work / "conversion.log"
