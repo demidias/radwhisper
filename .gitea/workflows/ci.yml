@@ -19,7 +19,7 @@ jobs:
           swift --version
 
       - name: Tests du cœur (post-traitement, modèles, garde-fous)
-        run: swift test
+        run: swift run rw-checks
 
       - name: Construction de RadWhisper.app
         run: ./scripts/build-app.sh

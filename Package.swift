@@ -11,10 +11,12 @@ var products: [Product] = [
 var dependencies: [Package.Dependency] = []
 var targets: [Target] = [
     .target(name: "RadWhisperCore", path: "Sources/RadWhisperCore"),
-    .testTarget(
-        name: "RadWhisperCoreTests",
+    // Vérifications : `swift run rw-checks` (sans XCTest ni Swift Testing,
+    // indisponibles avec les seuls outils en ligne de commande de macOS)
+    .executableTarget(
+        name: "rw-checks",
         dependencies: ["RadWhisperCore"],
-        path: "Tests/RadWhisperCoreTests"
+        path: "Tests/RadWhisperCoreChecks"
     ),
 ]
 
