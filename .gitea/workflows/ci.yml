@@ -40,11 +40,19 @@ jobs:
           ./dist/radwhisper-cli fichier /tmp/rw-dictee.aiff --bruit fort | head -6
           if [ -f dist/deepfilter/libdf.dylib ]; then
             set +e
-            ./dist/radwhisper-cli fichier /tmp/rw-dictee.aiff --bruit deepfilter > /tmp/rw-dfn.txt 2>&1
+            RUST_BACKTRACE=1 ./dist/radwhisper-cli fichier /tmp/rw-dictee.aiff --bruit deepfilter > /tmp/rw-dfn.txt 2>&1
             code=$?
-            head -12 /tmp/rw-dfn.txt
+            head -40 /tmp/rw-dfn.txt
             echo "code de sortie : $code"
-            [ $code -eq 0 ] || exit 1
+            if [ $code -ne 0 ]; then
+              sleep 3
+              R=$(ls -t ~/Library/Logs/DiagnosticReports/radwhisper-cli* 2>/dev/null | head -1)
+              if [ -n "$R" ]; then
+                echo "── Rapport : $R"
+                python3 scripts/crash-report.py "$R"
+              fi
+              exit 1
+            fi
           fi
 
       - name: Archive
