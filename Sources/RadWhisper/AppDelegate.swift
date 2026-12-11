@@ -88,13 +88,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Réduction du bruit
         let noiseItem = NSMenuItem(title: "Réduction du bruit : \(controller.noiseReduction.label)", action: nil, keyEquivalent: "")
         let nm = NSMenu()
-        for st in AudioCleanup.Strength.allCases {
+        for st in AudioCleanup.Strength.allCases where st != .deepfilter || DeepFilter.isAvailable {
             let it = item(st.label, #selector(selectNoise(_:)))
             it.representedObject = st.rawValue
             it.state = controller.noiseReduction == st ? .on : .off
             nm.addItem(it)
         }
         nm.addItem(.separator())
+        nm.addItem(item("Comparer sur mes enregistrements (atelier)…", #selector(openData)))
         nm.addItem(disabled("Passe-haut et normalisation : config.json ▸ audio"))
         noiseItem.submenu = nm
         menu.addItem(noiseItem)
@@ -254,6 +255,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func openWorkshop() { workshop.show() }
     @objc private func openCorpus() { workshop.show(tab: .corpus) }
+    @objc private func openData() { workshop.show(tab: .data) }
 
     @objc private func selectMicrophone(_ sender: NSMenuItem) {
         controller.selectMicrophone(sender.representedObject as? String ?? "")

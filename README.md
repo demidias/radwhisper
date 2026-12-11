@@ -153,8 +153,11 @@ Avant la reconnaissance, l'audio est nettoyé (**menu ▸ Réduction du bruit**,
 - **passe-haut 100 Hz** (`passe_haut`) : ventilation, ronflement électrique, chocs sur le micro ;
 - **réduction du bruit de fond** (`reduction_bruit`) : estimé sur les passages calmes de chaque dictée puis atténué. Choix : `doux` (conseillé, 12 dB au plus), `fort` (18 dB au plus, salle bruyante) ou `aucun`. Un débruitage plus agressif abîme la voix et fait plus d'erreurs de reconnaissance qu'il n'en évite ;
 - **normalisation** (`normaliser`) : une voix faible ou éloignée est ramenée à un niveau régulier.
+- **IA — DeepFilterNet** (`"reduction_bruit": "deepfilter"`) : réseau de neurones [DeepFilterNet 3](https://github.com/Rikorose/DeepFilterNet) (MIT/Apache), exécuté sur le Mac pendant la dictée, atténuation limitée à 18 dB. Plus efficace sur les bruits variables (voix lointaines, portes, machines), mais pas toujours meilleur pour la reconnaissance.
 
-Le même nettoyage s'applique aux enregistrements de l'atelier : le modèle entraîné apprend sur le même son qu'en dictée. Un micro de dictée tenu près de la bouche (SpeechMike) reste la meilleure protection contre le bruit.
+**Comparer sur vos enregistrements** : atelier ▸ Données ▸ **Comparer les réductions de bruit**. Vos 30 derniers exemples sont retranscrits avec chaque réglage, avec le taux d'erreurs de chacun ; **Utiliser** applique le meilleur. Les exemples sont conservés **bruts** (avant réduction du bruit), pour que la comparaison reste possible.
+
+Un micro de dictée tenu près de la bouche (SpeechMike) reste la meilleure protection contre le bruit.
 
 ## 5. Micro de dictée USB (SpeechMike, PowerMic)
 **Menu ▸ Configurer le micro de dictée (SpeechMike, PowerMic)…** : l'assistant
@@ -206,7 +209,7 @@ Garde-fous : si les chiffres, la latéralité ou les négations diffèrent du te
 | Commande | Rôle |
 |---|---|
 | `dist/radwhisper-cli texte "foie normal virgule rate normale point"` | post-traitement seul |
-| `dist/radwhisper-cli fichier dictee.m4a --repeter 3` | transcription d'un fichier et mesure de latence |
+| `dist/radwhisper-cli fichier dictee.m4a --repeter 3` | transcription d'un fichier et mesure de latence (`--bruit aucun\|doux\|fort\|deepfilter`) |
 | `dist/radwhisper-cli telecharger` | pré-téléchargement du modèle |
 | `dist/radwhisper-cli llm "texte"` | test du niveau 2 |
 | `dist/radwhisper-cli ia corriger "texte"` · `ia generer IRM "genou" 2` | IA externe (clé : Trousseau ou `ANTHROPIC_API_KEY`) |

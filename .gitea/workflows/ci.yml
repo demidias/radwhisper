@@ -36,12 +36,16 @@ jobs:
           ./dist/radwhisper-cli telecharger
           ./dist/radwhisper-cli fichier /tmp/rw-dictee.aiff --repeter 3
           ./dist/radwhisper-cli fichier /tmp/rw-modele.aiff | head -8
-          # Réduction de bruit forte : la transcription doit rester correcte
+          # Réductions de bruit : la transcription doit rester correcte
           ./dist/radwhisper-cli fichier /tmp/rw-dictee.aiff --bruit fort | head -6
+          if [ -f dist/deepfilter/libdf.dylib ]; then
+            ./dist/radwhisper-cli fichier /tmp/rw-dictee.aiff --bruit deepfilter | head -6
+          fi
 
       - name: Archive
         run: |
           cd dist && ditto -c -k --keepParent RadWhisper.app RadWhisper.zip && zip -q RadWhisper.zip radwhisper-cli
+          if [ -d deepfilter ]; then zip -qr RadWhisper.zip deepfilter; fi
 
       - uses: actions/upload-artifact@v3
         with:

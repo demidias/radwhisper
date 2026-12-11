@@ -300,6 +300,7 @@ struct DataTab: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            NoiseComparisonBox(model: model)
             Table(model.samples) {
                 TableColumn("Date") { Text($0.date.formatted(date: .abbreviated, time: .shortened)) }.width(130)
                 TableColumn("Source") { Text($0.source == "lecture" ? "Lecture" : "Dictée") }.width(60)
@@ -327,6 +328,58 @@ struct DataTab: View {
         VStack(alignment: .leading) {
             Text(value).font(.title2.monospacedDigit())
             Text(title).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
+struct NoiseComparisonBox: View {
+    @ObservedObject var model: WorkshopModel
+
+    var body: some View {
+        GroupBox("Réduction du bruit : quel réglage vous convient le mieux ?") {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Retranscrit vos \(min(model.samples.count, WorkshopModel.comparisonSampleLimit)) derniers exemples avec chaque réglage et compare les erreurs de reconnaissance.")
+                    .font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    if model.noiseComparing {
+                        ProgressView(value: model.noiseProgress).frame(width: 220)
+                        Text(model.noiseStatus).font(.caption).foregroundStyle(.secondary)
+                        Button("Arrêter") { model.cancelNoiseComparison() }
+                    } else {
+                        Button("Comparer les réductions de bruit") { model.compareNoiseReduction() }
+                            .disabled(model.samples.count < 3)
+                        if !model.noiseStatus.isEmpty {
+                            Text(model.noiseStatus).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                ForEach(model.noiseResults) { r in
+                    NoiseResultRow(model: model, result: r)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+struct NoiseResultRow: View {
+    @ObservedObject var model: WorkshopModel
+    let result: WorkshopModel.NoiseResult
+
+    var body: some View {
+        let best = model.bestNoiseMode == result.id
+        let current = model.currentNoiseMode == result.id
+        HStack {
+            Image(systemName: best ? "star.fill" : "circle").foregroundStyle(best ? Color.yellow : Color.secondary)
+            Text(result.id.label).frame(width: 220, alignment: .leading)
+            Text(String(format: "%.1f %% d'erreurs", result.wer * 100)).monospacedDigit().frame(width: 130, alignment: .leading)
+            Text(String(format: "%.0f ms", result.seconds * 1000)).font(.caption).foregroundStyle(.secondary)
+                .frame(width: 60, alignment: .leading)
+            if current {
+                Text("réglage actuel").font(.caption).foregroundStyle(.secondary)
+            } else {
+                Button("Utiliser") { model.useNoiseMode(result.id) }
+            }
         }
     }
 }

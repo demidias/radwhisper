@@ -19,6 +19,9 @@ public enum AudioCleanup {
 
     public enum Strength: String, Codable, Sendable, CaseIterable {
         case aucun, doux, fort
+        /// Réseau de neurones DeepFilterNet 3 (appliqué par RadWhisperEngine,
+        /// pendant la capture ; ici, seuls passe-haut et normalisation)
+        case deepfilter
 
         /// (sur-soustraction, gain plancher en amplitude)
         var parameters: (alpha: Float, floor: Float)? {
@@ -26,6 +29,7 @@ public enum AudioCleanup {
             case .aucun: return nil
             case .doux: return (1.5, 0.25)    // −12 dB au plus
             case .fort: return (2.2, 0.12)    // −18 dB au plus
+            case .deepfilter: return nil
             }
         }
 
@@ -34,6 +38,7 @@ public enum AudioCleanup {
             case .aucun: return "Aucune"
             case .doux: return "Douce (conseillée)"
             case .fort: return "Forte (environnement bruyant)"
+            case .deepfilter: return "IA — DeepFilterNet"
             }
         }
     }

@@ -27,12 +27,29 @@ cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 # Scripts d'entraînement (l'environnement Python est installé au 1er usage)
 mkdir -p "$APP/Contents/Resources/training"
 cp training/run.sh training/requirements.txt training/*.py "$APP/Contents/Resources/training/"
+# DeepFilterNet (réduction du bruit par IA) : facultatif, SANS_DEEPFILTER=1 pour l'omettre
+rm -rf dist/deepfilter
+if [ -z "${SANS_DEEPFILTER:-}" ]; then
+  if ./scripts/build-deepfilter.sh; then
+    mkdir -p "$APP/Contents/Frameworks" "$APP/Contents/Resources/deepfilter" dist/deepfilter
+    cp build/deepfilter/libdf.dylib "$APP/Contents/Frameworks/"
+    cp build/deepfilter/DeepFilterNet3_onnx.tar.gz build/deepfilter/LICENSE-* "$APP/Contents/Resources/deepfilter/"
+    # Pour radwhisper-cli (cherche ./deepfilter/ à côté de l'exécutable)
+    cp build/deepfilter/* dist/deepfilter/
+  else
+    echo "⚠︎ DeepFilterNet non compilé : l'option « IA — DeepFilterNet » sera absente"
+  fi
+fi
 # Ressources SwiftPM éventuelles des dépendances
 find "$BIN" -maxdepth 1 -name "*.bundle" -exec cp -R {} "$APP/Contents/Resources/" \;
 sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD/" Resources/Info.plist > "$APP/Contents/Info.plist"
 cp "$BIN/radwhisper-cli" dist/radwhisper-cli
 
 echo "▸ Signature (${IDENTITY})…"
+if [ -f "$APP/Contents/Frameworks/libdf.dylib" ]; then
+  codesign --force --sign "$IDENTITY" "$APP/Contents/Frameworks/libdf.dylib"
+  codesign --force --sign "$IDENTITY" dist/deepfilter/libdf.dylib
+fi
 codesign --force --sign "$IDENTITY" --identifier fr.radwhisper.cli dist/radwhisper-cli
 codesign --force --deep --sign "$IDENTITY" --identifier fr.radwhisper.app "$APP"
 codesign --verify --verbose=1 "$APP"

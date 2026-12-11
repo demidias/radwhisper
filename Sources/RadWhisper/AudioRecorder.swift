@@ -3,6 +3,7 @@ import AudioToolbox
 import CoreAudio
 import Foundation
 import RadWhisperCore
+import RadWhisperEngine
 
 /// Capture micro → mono 16 kHz Float32 (format attendu par Whisper).
 ///
@@ -35,7 +36,23 @@ final class AudioRecorder {
 
     var deviceName: String?
     /// Nettoyage appliqué à l'audio rendu par end() (dictée et atelier).
-    var cleanup = AudioCleanup.Options()
+    var cleanup = AudioCleanup.Options() {
+        didSet { if cleanup.noiseReduction == .deepfilter { prepareDeepFilter() } }
+    }
+
+    /// DeepFilterNet : utilisé uniquement sur le fil `queue`.
+    private var deepFilter: DeepFilter?
+    private var deepFilterActive = false
+
+    /// Charge le modèle à l'avance (≈ 0,5 s), hors du fil principal.
+    func prepareDeepFilter() {
+        guard DeepFilter.isAvailable else { return }
+        queue.async { [weak self] in
+            guard let self, self.deepFilter == nil else { return }
+            self.deepFilter = DeepFilter()
+            if self.deepFilter == nil { Log.app.error("DeepFilterNet : chargement du modèle impossible") }
+        }
+    }
 
     /// Diagnostic de la dernière capture.
     struct Stats {
@@ -71,10 +88,20 @@ final class AudioRecorder {
     // MARK: - Enregistrement
 
     func begin() throws {
-        lock.lock()
-        samples = alwaysOn ? preroll : []
-        recording = true
-        lock.unlock()
+        let useDeepFilter = cleanup.noiseReduction == .deepfilter
+        // Sur le fil de capture : l'ordre avec les tampons entrants est garanti
+        queue.sync {
+            lock.lock()
+            samples = alwaysOn ? preroll : []
+            recording = true
+            let start = samples
+            lock.unlock()
+            deepFilterActive = useDeepFilter && deepFilter != nil
+            if deepFilterActive, let df = deepFilter {
+                df.reset()
+                df.feed(start)
+            }
+        }
         input.resetPeaks()
         if !running { try startEngine() }
     }
@@ -83,7 +110,11 @@ final class AudioRecorder {
     func end() -> [Float] {
         if !alwaysOn { stopEngine() }
         // Laisser passer les derniers tampons en cours de conversion
-        queue.sync {}
+        var denoised: [Float]?
+        queue.sync {
+            if deepFilterActive, let df = deepFilter { denoised = df.finish() }
+            deepFilterActive = false
+        }
         lock.lock()
         recording = false
         let out = samples
@@ -100,7 +131,15 @@ final class AudioRecorder {
         if st.isSilent && !out.isEmpty {
             Log.app.error("Capture silencieuse : \(st.device, privacy: .public), \(st.sampleRate, privacy: .public) Hz, \(st.channels, privacy: .public) canaux")
         }
-        return AudioCleanup.process(out, options: cleanup)
+        if let denoised, !denoised.isEmpty, !st.isSilent {
+            // DeepFilterNet appliqué : il reste passe-haut et normalisation
+            var o = cleanup
+            o.noiseReduction = .aucun
+            return AudioCleanup.process(denoised, options: o)
+        }
+        var o = cleanup
+        if o.noiseReduction == .deepfilter { o.noiseReduction = .doux }   // modèle indisponible
+        return AudioCleanup.process(out, options: o)
     }
 
     func cancel() { _ = end() }
@@ -169,6 +208,7 @@ final class AudioRecorder {
         lock.lock()
         if recording {
             samples += chunk
+            if deepFilterActive { deepFilter?.feed(chunk) }
         } else if alwaysOn && prerollCount > 0 {
             preroll += chunk
             if preroll.count > prerollCount { preroll.removeFirst(preroll.count - prerollCount) }

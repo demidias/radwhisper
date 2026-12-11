@@ -154,7 +154,7 @@ final class WorkshopModel: ObservableObject {
             source: "lecture", rapportId: p.reportID, segment: p.index,
             texteEcrit: p.text, texteCible: SpokenForm.make(p.text, dictatePunctuation: dictatePunctuation),
             texteEntendu: take.raw, duree: take.seconds, wer: heardWER)
-        save(sample, audio: take.audio)
+        save(sample, audio: take.rawAudio.isEmpty ? take.audio : take.rawAudio)
         resetTake()
     }
 
@@ -169,7 +169,7 @@ final class WorkshopModel: ObservableObject {
             texteCible: SpokenForm.make(final, dictatePunctuation: dictatePunctuation),
             texteEntendu: take.raw, duree: take.seconds,
             wer: TextMetrics.wordErrorRate(reference: final, hypothesis: proposedText))
-        save(sample, audio: take.audio)
+        save(sample, audio: take.rawAudio.isEmpty ? take.audio : take.rawAudio)
         suggestions = TextMetrics.corrections(original: proposedText, corrected: final)
         message = suggestions.isEmpty ? "Exemple enregistré" : "Exemple enregistré — corrections détectées ci-dessous"
         lastTake = nil
@@ -436,6 +436,97 @@ final class WorkshopModel: ObservableObject {
     }
 
     // MARK: - Entraînement
+
+    // MARK: - Comparatif des réductions de bruit
+
+    struct NoiseResult: Identifiable {
+        let id: AudioCleanup.Strength
+        let wer: Double
+        let seconds: Double
+    }
+
+    @Published private(set) var noiseResults: [NoiseResult] = []
+    @Published private(set) var noiseComparing = false
+    @Published private(set) var noiseProgress: Double = 0
+    @Published private(set) var noiseStatus = ""
+    private var noiseTask: Task<Void, Never>?
+
+    static let comparisonSampleLimit = 30
+
+    var noiseModes: [AudioCleanup.Strength] {
+        AudioCleanup.Strength.allCases.filter { $0 != .deepfilter || DeepFilter.isAvailable }
+    }
+
+    func compareNoiseReduction() {
+        guard !noiseComparing else { return }
+        let chosen = Array(samples.filter { !$0.texteEcrit.isEmpty }.prefix(Self.comparisonSampleLimit))
+        guard chosen.count >= 3 else {
+            message = "Enregistrez au moins 3 exemples (lecture guidée) avant de comparer."
+            return
+        }
+        guard controller.beginExclusive() else {
+            message = "Le moteur est occupé (dictée en cours ou modèle en chargement)."
+            return
+        }
+        let modes = noiseModes
+        let audioSettings = controller.audioSettings
+        noiseComparing = true
+        noiseResults = []
+        noiseProgress = 0
+        noiseStatus = "Préparation…"
+        let store = self.store
+        noiseTask = Task {
+            defer {
+                controller.endExclusive()
+                noiseComparing = false
+            }
+            // Audio des exemples (brut)
+            let audios: [(TrainingSample, [Float])] = chosen.compactMap { s in
+                guard let d = try? Data(contentsOf: store.audioURL(s.id)), let a = WAVFile.decode(d) else { return nil }
+                return (s, a)
+            }
+            let df: DeepFilter? = modes.contains(.deepfilter)
+                ? await Task.detached(priority: .userInitiated) { DeepFilter() }.value : nil
+            let total = Double(audios.count * modes.count)
+            var done = 0.0
+            for mode in modes {
+                var errors = 0.0
+                var elapsed = 0.0
+                for (sample, audio) in audios {
+                    if Task.isCancelled { return }
+                    noiseStatus = "\(mode.label) : \(Int(done) % max(audios.count, 1) + 1)/\(audios.count)"
+                    let t0 = Date()
+                    let cleaned: [Float] = await Task.detached(priority: .userInitiated) {
+                        var o = audioSettings.cleanupOptions(strength: mode.rawValue)
+                        if mode == .deepfilter, let df {
+                            o.noiseReduction = .aucun
+                            return AudioCleanup.process(df.process(audio), options: o)
+                        }
+                        return AudioCleanup.process(audio, options: o)
+                    }.value
+                    elapsed += Date().timeIntervalSince(t0)
+                    let text = (try? await controller.transcribeForComparison(cleaned)) ?? ""
+                    errors += TextMetrics.wordErrorRate(reference: sample.texteEcrit, hypothesis: text)
+                    done += 1
+                    noiseProgress = done / total
+                }
+                noiseResults.append(NoiseResult(id: mode, wer: errors / Double(max(audios.count, 1)),
+                                                seconds: elapsed / Double(max(audios.count, 1))))
+            }
+            noiseStatus = "\(audios.count) exemples comparés"
+        }
+    }
+
+    func cancelNoiseComparison() { noiseTask?.cancel() }
+
+    var bestNoiseMode: AudioCleanup.Strength? { noiseResults.min { $0.wer < $1.wer }?.id }
+
+    var currentNoiseMode: AudioCleanup.Strength { controller.noiseReduction }
+
+    func useNoiseMode(_ m: AudioCleanup.Strength) {
+        controller.selectNoiseReduction(m)
+        objectWillChange.send()
+    }
 
     func startTraining() {
         let alert = NSAlert()

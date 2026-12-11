@@ -617,6 +617,8 @@ final class DictationController {
 
     struct WorkshopTake {
         let audio: [Float]
+        /// Audio brut (avant réduction du bruit) : c'est lui qui est conservé
+        let rawAudio: [Float]
         let raw: String
         let processed: String
         let seconds: Double
@@ -659,8 +661,30 @@ final class DictationController {
         let prompt = settings.stt.vocabulaireCommePrompt ? config.lexicon.whisperPrompt() : nil
         let raw = try await transcriber.transcribe(audio, language: settings.stt.langue, prompt: prompt)
         let processed = TextPipeline(lexicon: config.lexicon).process(raw, settings: settings.effective(for: nil))
-        return WorkshopTake(audio: audio, raw: raw, processed: processed, seconds: seconds)
+        return WorkshopTake(audio: audio, rawAudio: recorder.lastRaw, raw: raw, processed: processed, seconds: seconds)
     }
+
+    // MARK: - Comparatif des réductions de bruit
+
+    /// Réserve le moteur (pas de dictée pendant le comparatif). Faux si occupé.
+    func beginExclusive() -> Bool {
+        guard state == .ready else { return false }
+        state = .processing
+        return true
+    }
+
+    func endExclusive() {
+        if state == .processing { state = .ready }
+    }
+
+    /// Transcription d'un audio déjà nettoyé, niveau 1 comme dans l'atelier.
+    func transcribeForComparison(_ audio: [Float]) async throws -> String {
+        let prompt = settings.stt.vocabulaireCommePrompt ? config.lexicon.whisperPrompt() : nil
+        let raw = try await transcriber.transcribe(audio, language: settings.stt.langue, prompt: prompt)
+        return TextPipeline(lexicon: config.lexicon).process(raw, settings: settings.effective(for: nil))
+    }
+
+    var audioSettings: AppSettings.Audio { settings.audio }
 
     /// Ajoute un remplacement au lexique et recharge la configuration.
     func addLexiconReplacement(from: String, to: String) throws {

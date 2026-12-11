@@ -17,7 +17,7 @@ func usage() -> Never {
     print("""
     Usage :
       radwhisper-cli texte "<phrase dictée>" [--app <bundle-id>] [--avant "<texte avant le curseur>"]
-      radwhisper-cli fichier <audio> [--repeter N] [--app <bundle-id>] [--modele <nom>] [--bruit aucun|doux|fort]   (macOS)
+      radwhisper-cli fichier <audio> [--repeter N] [--app <bundle-id>] [--modele <nom>] [--bruit aucun|doux|fort|deepfilter]   (macOS)
       radwhisper-cli echantillon <audio> "<texte écrit>" [--sans-ponctuation]          (macOS)
       radwhisper-cli modeles                                                          (macOS)
       radwhisper-cli ia corriger|ameliorer "<texte>"                                  (macOS, IA externe)
@@ -123,7 +123,18 @@ case "fichier":
         // Même nettoyage que l'application (config.json ▸ audio, ou --bruit)
         let cleanup = ctx.settings.audio.cleanupOptions(strength: option("--bruit", in: args))
         let tc = Date()
-        let audio = AudioCleanup.process(rawAudio, options: cleanup)
+        let audio: [Float]
+        if cleanup.noiseReduction == .deepfilter {
+            guard let df = DeepFilter() else {
+                print("✗ DeepFilterNet indisponible (libdf.dylib / modèle introuvables)")
+                exit(1)
+            }
+            var o = cleanup
+            o.noiseReduction = .aucun
+            audio = AudioCleanup.process(df.process(rawAudio), options: o)
+        } else {
+            audio = AudioCleanup.process(rawAudio, options: cleanup)
+        }
         print(String(format: "Audio : %.2f s, nettoyage (%@) %.1f ms", Double(audio.count) / 16_000,
                      cleanup.noiseReduction.rawValue, Date().timeIntervalSince(tc) * 1000))
         let prompt = ctx.settings.stt.vocabulaireCommePrompt ? ctx.lexicon.whisperPrompt() : nil
