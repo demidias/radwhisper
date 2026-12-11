@@ -10,12 +10,16 @@ import RadWhisperEngine
 //   radwhisper-cli fichier dictee.wav [--repeter 3]       (macOS)
 //   radwhisper-cli telecharger [modele]                   (macOS)
 //   radwhisper-cli llm "texte"                            (macOS, serveur LLM local requis)
+//   radwhisper-cli echantillon audio.wav "texte écrit"    (macOS, ajoute un exemple d'entraînement)
+//   radwhisper-cli modeles                                (macOS, modèles personnalisés)
 
 func usage() -> Never {
     print("""
     Usage :
       radwhisper-cli texte "<phrase dictée>" [--app <bundle-id>] [--avant "<texte avant le curseur>"]
-      radwhisper-cli fichier <audio> [--repeter N] [--app <bundle-id>]   (macOS)
+      radwhisper-cli fichier <audio> [--repeter N] [--app <bundle-id>] [--modele <nom>]   (macOS)
+      radwhisper-cli echantillon <audio> "<texte écrit>" [--sans-ponctuation]          (macOS)
+      radwhisper-cli modeles                                                          (macOS)
       radwhisper-cli telecharger [modèle]                                (macOS)
       radwhisper-cli llm "<texte>"                                       (macOS)
     """)
@@ -109,8 +113,9 @@ case "fichier":
     let tr = Transcriber()
     do {
         let t0 = Date()
-        try await tr.load(model: ctx.settings.stt.modele, offline: ctx.settings.stt.horsLigne)
-        print(String(format: "Chargement du modèle : %.2f s", Date().timeIntervalSince(t0)))
+        let model = option("--modele", in: args) ?? ModelCatalog.activeModel(configured: ctx.settings.stt.modele)
+        try await tr.load(model: model, offline: ctx.settings.stt.horsLigne)
+        print(String(format: "Chargement du modèle %@ : %.2f s", model, Date().timeIntervalSince(t0)))
         let audio = try Transcriber.loadAudioFile(args[1])
         print(String(format: "Audio : %.2f s", Double(audio.count) / 16_000))
         let prompt = ctx.settings.stt.vocabulaireCommePrompt ? ctx.lexicon.whisperPrompt() : nil
@@ -129,6 +134,31 @@ case "fichier":
     } catch {
         print("✗ \(error.localizedDescription)")
         exit(1)
+    }
+
+case "echantillon":
+    guard args.count >= 3 else { usage() }
+    do {
+        let audio = try Transcriber.loadAudioFile(args[1])
+        let written = args[2]
+        let store = TrainingStore(root: ConfigStore.trainingDirectory)
+        let sample = TrainingSample(
+            source: "lecture", texteEcrit: written,
+            texteCible: SpokenForm.make(written, dictatePunctuation: !args.contains("--sans-ponctuation")),
+            texteEntendu: "", duree: Double(audio.count) / 16_000, wer: nil)
+        _ = try store.addSample(sample, audio: audio)
+        print("✓ \(sample.id.uuidString) (\(String(format: "%.1f", sample.duree)) s) : \(sample.texteCible)")
+    } catch {
+        print("✗ \(error.localizedDescription)")
+        exit(1)
+    }
+
+case "modeles":
+    let ctx = loadContext()
+    let active = ModelCatalog.activeModel(configured: ctx.settings.stt.modele)
+    print("\(active == ctx.settings.stt.modele ? "●" : "○") \(ctx.settings.stt.modele) (base)")
+    for p in ModelCatalog.personalModels() {
+        print("\(active == p.name ? "●" : "○") \(p.name)  \(p.report?.summary ?? "")")
     }
 
 case "llm":

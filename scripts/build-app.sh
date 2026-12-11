@@ -23,6 +23,9 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN/RadWhisper" "$APP/Contents/MacOS/RadWhisper"
 cp -R Defaults "$APP/Contents/Resources/Defaults"
+# Scripts d'entraînement (l'environnement Python est installé au 1er usage)
+mkdir -p "$APP/Contents/Resources/training"
+cp training/run.sh training/requirements.txt training/*.py "$APP/Contents/Resources/training/"
 # Ressources SwiftPM éventuelles des dépendances
 find "$BIN" -maxdepth 1 -name "*.bundle" -exec cp -R {} "$APP/Contents/Resources/" \;
 sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD/" Resources/Info.plist > "$APP/Contents/Info.plist"

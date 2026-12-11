@@ -1,0 +1,69 @@
+name: Entraînement (pipeline complet, voix de synthèse)
+
+# Vérifie toute la chaîne : échantillons → LoRA → mesure → fusion →
+# conversion CoreML → chargement par WhisperKit. Avec whisper-tiny et des
+# phrases synthétiques : aucune donnée réelle sur le runner.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "training/**"
+      - "Sources/RadWhisperEngine/**"
+      - ".gitea/workflows/entrainement.yml"
+
+jobs:
+  pipeline:
+    runs-on: macos-latest
+    env:
+      # Persistant sur le runner : l'environnement Python n'est installé qu'une fois
+      RADWHISPER_DIR: /Users/runner/radwhisper-ci-entrainement
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Outils disponibles
+        run: |
+          sw_vers
+          xcrun --find coremlcompiler || echo "coremlcompiler absent (sans Xcode) : repli coremltools"
+          /usr/bin/python3 --version || true
+
+      - name: Construction de radwhisper-cli
+        run: swift build -c release --arch arm64 --product radwhisper-cli
+
+      - name: Échantillons synthétiques
+        run: |
+          CLI="$(swift build -c release --arch arm64 --show-bin-path)/radwhisper-cli"
+          rm -rf "$RADWHISPER_DIR/entrainement" "$RADWHISPER_DIR"/models/perso-ci*
+          mkdir -p "$RADWHISPER_DIR"
+          VOICE=$(say -v '?' | awk '/fr_FR/ {print $1; exit}')
+          [ -n "$VOICE" ] || { echo "Aucune voix française"; exit 1; }
+          i=0
+          while IFS= read -r line; do
+            i=$((i+1))
+            say -v "$VOICE" -o "/tmp/rw-ech-$i.aiff" "$line"
+            "$CLI" echantillon "/tmp/rw-ech-$i.aiff" "$line" --sans-ponctuation
+          done <<'PHRASES'
+          Le foie est de taille normale, sans lésion focale.
+          Pas d'épanchement pleural ni péricardique.
+          Nodule du rein droit de douze millimètres.
+          Absence d'adénopathie médiastinale.
+          La vésicule biliaire est alithiasique.
+          Les voies biliaires ne sont pas dilatées.
+          Le pancréas est d'aspect normal.
+          Pas de condensation parenchymateuse.
+          La rate est homogène.
+          Conclusion : examen sans particularité.
+          PHRASES
+          ls "$RADWHISPER_DIR/entrainement/echantillons" | wc -l
+
+      - name: Entraînement + conversion (whisper-tiny)
+        run: |
+          ./training/run.sh --base openai/whisper-tiny --min-echantillons 8 --max-steps 12 \
+            --batch 4 --installer-toujours --nom perso-ci
+
+      - name: Le modèle personnalisé se charge et transcrit
+        run: |
+          CLI="$(swift build -c release --arch arm64 --show-bin-path)/radwhisper-cli"
+          ls -la "$RADWHISPER_DIR/models/perso-ci"
+          cat "$RADWHISPER_DIR/models/perso-ci/rapport.json"
+          "$CLI" modeles
+          "$CLI" fichier /tmp/rw-ech-1.aiff --modele perso-ci

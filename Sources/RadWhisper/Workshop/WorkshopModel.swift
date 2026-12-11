@@ -7,11 +7,12 @@ import UniformTypeIdentifiers
 /// État de l'atelier d'entraînement (corpus, lecture guidée, dictée corrigée).
 @MainActor
 final class WorkshopModel: ObservableObject {
-    enum Tab: Hashable { case corpus, reading, dictation, data }
+    enum Tab: Hashable { case corpus, reading, dictation, data, training }
     enum Phase: Equatable { case idle, recording, transcribing, review }
 
     let controller: DictationController
     let store: TrainingStore
+    let training = TrainingRunner()
 
     @Published var tab: Tab = .corpus
     @Published var corpus: [CorpusReport] = []
@@ -313,5 +314,41 @@ final class WorkshopModel: ObservableObject {
 
     func openFolder() {
         NSWorkspace.shared.open(store.root)
+    }
+
+    // MARK: - Entraînement
+
+    func startTraining() {
+        let alert = NSAlert()
+        alert.messageText = "Entraîner un modèle personnalisé ?"
+        alert.informativeText = """
+            \(samples.count) exemples, \(Int(stats.seconds / 60)) min d'audio. Durée : 20 min à 1 h \
+            (davantage la première fois, le temps d'installer les outils). Le Mac reste utilisable ; \
+            branchez-le sur secteur.
+
+            Vos enregistrements ne quittent pas ce Mac : seuls les logiciels Python et le modèle \
+            Whisper public sont téléchargés.
+            """
+        alert.addButton(withTitle: "Entraîner")
+        alert.addButton(withTitle: "Annuler")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        training.start()
+    }
+
+    func useModel(_ name: String?) {
+        controller.selectModel(name)
+        objectWillChange.send()
+    }
+
+    func deleteModel(_ name: String) {
+        let alert = NSAlert()
+        alert.messageText = "Supprimer le modèle « \(name) » ?"
+        alert.informativeText = "Les enregistrements sont conservés : vous pourrez en entraîner un autre."
+        alert.addButton(withTitle: "Supprimer")
+        alert.addButton(withTitle: "Annuler")
+        alert.alertStyle = .warning
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        ModelCatalog.delete(name)
+        objectWillChange.send()
     }
 }

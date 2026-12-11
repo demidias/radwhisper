@@ -7,7 +7,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private let controller = DictationController()
     private let menu = NSMenu()
-    private lazy var workshop = WorkshopWindowController(controller: controller)
+    private var workshopIfLoaded: WorkshopWindowController?
+    private var workshop: WorkshopWindowController {
+        if let w = workshopIfLoaded { return w }
+        let w = WorkshopWindowController(controller: controller)
+        workshopIfLoaded = w
+        return w
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -16,6 +22,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         controller.onStateChange = { [weak self] in self?.updateIcon() }
         updateIcon()
         controller.start()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        workshopIfLoaded?.shutdown()
     }
 
     private func updateIcon() {
@@ -58,6 +68,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let toggle = item("Mode bascule (au lieu de maintenir)", #selector(showModeHelp))
         toggle.state = s.raccourcis.mode == "bascule" ? .on : .off
         menu.addItem(toggle)
+
+        // Modèle de reconnaissance : base ou personnalisé (atelier)
+        let modelItem = NSMenuItem(title: "Modèle de reconnaissance", action: nil, keyEquivalent: "")
+        let mm = NSMenu()
+        let baseItem = item("Modèle de base (\(s.stt.modele))", #selector(selectModel(_:)))
+        baseItem.state = controller.activeModel == s.stt.modele ? .on : .off
+        mm.addItem(baseItem)
+        let personal = ModelCatalog.personalModels()
+        if !personal.isEmpty { mm.addItem(.separator()) }
+        for p in personal {
+            let it = item("\(p.name)" + (p.report.map { "  —  \($0.summary)" } ?? ""), #selector(selectModel(_:)))
+            it.representedObject = p.name
+            it.state = controller.activeModel == p.name ? .on : .off
+            mm.addItem(it)
+        }
+        mm.addItem(.separator())
+        mm.addItem(item("Entraîner un modèle personnalisé…", #selector(openTraining)))
+        modelItem.submenu = mm
+        menu.addItem(modelItem)
         menu.addItem(.separator())
 
         // Historique
@@ -155,6 +184,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func openWorkshop() { workshop.show() }
+    @objc private func openTraining() { workshop.show(tab: .training) }
+    @objc private func selectModel(_ sender: NSMenuItem) {
+        controller.selectModel(sender.representedObject as? String)
+    }
 
     @objc private func openConfig() {
         ConfigStore.installDefaultsIfNeeded()

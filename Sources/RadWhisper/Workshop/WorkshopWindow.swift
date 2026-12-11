@@ -14,7 +14,10 @@ final class WorkshopWindowController: NSObject, NSWindowDelegate {
         self.controller = controller
     }
 
-    func show() {
+    /// Arrête un entraînement en cours (à la fermeture de l'application).
+    func shutdown() { model?.training.cancel() }
+
+    func show(tab: WorkshopModel.Tab? = nil) {
         if window == nil {
             let m = WorkshopModel(controller: controller)
             let w = NSWindow(
@@ -29,6 +32,7 @@ final class WorkshopWindowController: NSObject, NSWindowDelegate {
             model = m
         }
         model?.reload()
+        if let tab { model?.tab = tab }
         controller.workshopHotkey = { [weak self] key in
             guard let self, self.window?.isKeyWindow == true else { return }
             self.model?.handleKey(key)

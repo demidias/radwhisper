@@ -74,11 +74,16 @@ public actor Transcriber {
         // 2. Chargement : macOS compile le modèle CoreML pour la puce
         //    (long la première fois, mis en cache ensuite)
         progress?(.compiling)
+        // Modèle personnalisé : son tokenizer est rangé à côté des modèles CoreML
+        let tokenizerFolder = folder.flatMap { f -> URL? in
+            let u = URL(fileURLWithPath: f)
+            return FileManager.default.fileExists(atPath: u.appendingPathComponent("tokenizer.json").path) ? u : nil
+        } ?? base
         let config = WhisperKitConfig(
             model: model,
             downloadBase: base,
             modelFolder: folder,
-            tokenizerFolder: base,
+            tokenizerFolder: tokenizerFolder,
             verbose: false,
             logLevel: .error,
             prewarm: true,

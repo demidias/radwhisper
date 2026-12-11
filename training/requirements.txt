@@ -1,0 +1,9 @@
+# Environnement d'entraînement RadWhisper (Python 3.11, Apple Silicon).
+# Versions alignées sur whisperkittools (conversion CoreML pour WhisperKit).
+torch==2.5.0
+transformers==4.53.0
+numpy<2.4.0
+peft==0.15.2
+accelerate>=0.34,<2
+safetensors
+whisperkit @ git+https://github.com/argmaxinc/whisperkittools@84f77a83c8f530022ae55fbb1a64b3351ef63c7a

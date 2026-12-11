@@ -106,6 +106,8 @@ final class DictationController {
         state = .loading
         hud.show(.loading, "Chargement du modèle de reconnaissance…")
         let s = settings.stt
+        let model = ModelCatalog.activeModel(configured: s.modele)
+        activeModel = model
         let t0 = Date()
         // Étape courante + temps écoulé, rafraîchis chaque seconde
         final class Box: @unchecked Sendable { var text = "Chargement du modèle de reconnaissance…" }
@@ -116,10 +118,12 @@ final class DictationController {
                 self.hud.show(.loading, "\(step.text) (\(Int(Date().timeIntervalSince(t0))) s)")
             }
         }
-        Task {
+        let previous = loadTask
+        loadTask = Task {
             defer { timer.invalidate() }
+            _ = await previous?.value  // un seul chargement à la fois
             do {
-                try await transcriber.load(model: s.modele, offline: s.horsLigne) { p in
+                try await transcriber.load(model: model, offline: s.horsLigne) { p in
                     let text: String
                     switch p {
                     case .downloading(let f):
@@ -132,14 +136,24 @@ final class DictationController {
                     if case .downloading = p {} else { Log.app.info("Modèle : \(text, privacy: .public)") }
                     DispatchQueue.main.async { step.text = text }
                 }
+                guard activeModel == model else { return }  // remplacé entre-temps
                 state = .ready
                 let secs = Date().timeIntervalSince(t0)
-                Log.app.info("Modèle prêt en \(Int(secs), privacy: .public) s")
+                Log.app.info("Modèle \(model, privacy: .public) prêt en \(Int(secs), privacy: .public) s")
                 hud.show(.done, hotkeysActive
                          ? String(format: "RadWhisper prêt (%.0f s)", secs)
                          : "Modèle prêt — autorisez encore l'Accessibilité pour le raccourci",
                          autoHide: hotkeysActive ? 2 : 8)
             } catch {
+                guard activeModel == model else { return }
+                if model != s.modele {
+                    // Modèle personnalisé illisible : retour au modèle de base
+                    Log.app.error("Modèle \(model, privacy: .public) inutilisable : \(error.localizedDescription, privacy: .public)")
+                    ModelCatalog.setActive(nil)
+                    loadModel()
+                    hud.show(.warning, "Modèle « \(model) » inutilisable — retour au modèle de base", autoHide: 8)
+                    return
+                }
                 state = .failed(error.localizedDescription)
                 Log.app.error("Échec du chargement du modèle : \(error.localizedDescription, privacy: .public)")
                 hud.show(.warning, "Échec du chargement : \(error.localizedDescription)", autoHide: 15)
@@ -147,12 +161,25 @@ final class DictationController {
         }
     }
 
+    /// Modèle de reconnaissance chargé (config.json ou modèle personnalisé).
+    private(set) var activeModel = ""
+    private var loadTask: Task<Void, Never>?
+
+    /// Choisit le modèle (nil = celui de config.json) et le recharge.
+    func selectModel(_ name: String?) {
+        ModelCatalog.setActive(name)
+        let next = ModelCatalog.activeModel(configured: settings.stt.modele)
+        if next != activeModel || state != .ready { loadModel() }
+    }
+
     func reloadConfig() {
         let oldModel = settings.stt.modele
         config = ConfigStore.load()
         history.capacity = settings.general.tailleHistorique
         applyRuntimeSettings()
-        if settings.stt.modele != oldModel { loadModel() } else {
+        if settings.stt.modele != oldModel, ModelCatalog.activeModel(configured: settings.stt.modele) != activeModel {
+            loadModel()
+        } else {
             hud.show(.info, config.warnings.first ?? "Configuration rechargée", autoHide: 2)
         }
     }

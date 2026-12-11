@@ -160,15 +160,33 @@ Activez-le ensuite par **menu ▸ Mise en forme par LLM local**, ou avec `"actif
 
 Si votre micro est configuré en mode « clavier » (ses boutons envoient des touches F), utilisez plutôt ces touches dans `"raccourcis"`, par exemple `"dicter": "f13"`. `"exclusif": true` empêche les boutons d'envoyer en plus leurs touches au système.
 
-## 6. Outil en ligne de commande (diagnostic)
+## 6. Atelier d'entraînement : un Whisper adapté à votre voix
+**Menu ▸ Atelier d'entraînement…**
+1. **Comptes rendus** : collez ou importez (Word, RTF, texte) des comptes rendus *anonymisés* de scanner, échographie, IRM et radiographie.
+2. **Lecture guidée** : lisez les passages proposés, comme vous dictez d'habitude (ponctuation dite comprise si c'est votre habitude). Chaque lecture validée devient un exemple.
+3. **Dictée et correction** : dictez librement, corrigez le texte, validez. L'exemple est enregistré et les corrections récurrentes sont proposées pour `lexique.json` (effet immédiat).
+4. **Entraînement** (≥ 30 exemples ; 30 à 60 min d'audio conseillées) : bouton **Entraîner**. Durée : 20 min à 1 h sur un M3, sur secteur de préférence.
+   - Fine-tuning LoRA de `openai/whisper-large-v3-turbo` sur le GPU du Mac (PyTorch MPS).
+   - Mesure du taux d'erreur avant/après sur ~10 % d'exemples mis de côté.
+   - Conversion CoreML (whisperkittools) puis installation dans `models/perso-AAAAMMJJ-HHMM/`.
+   - Le modèle n'est installé **que s'il fait mieux** que le modèle actuel.
+5. **Choix du modèle** : bouton « Utiliser ce modèle » ou **menu ▸ Modèle de reconnaissance**. Retour au modèle de base à tout moment. Si un modèle personnalisé ne se charge pas, RadWhisper revient seul au modèle de base.
+
+Au premier entraînement, un environnement Python isolé (~4 Go : Python 3.11, PyTorch, transformers, coremltools) est installé dans `~/Library/Application Support/RadWhisper/outils-entrainement/`. Seuls ces logiciels et le modèle Whisper public sont téléchargés ; **les enregistrements ne quittent jamais le Mac**. Pour libérer la place : supprimer ce dossier (il sera recréé au besoin).
+
+En ligne de commande : `training/run.sh` (options : `--help`), `radwhisper-cli modeles`, `radwhisper-cli fichier audio.wav --modele perso-…`.
+
+## 7. Outil en ligne de commande (diagnostic)
 | Commande | Rôle |
 |---|---|
 | `dist/radwhisper-cli texte "foie normal virgule rate normale point"` | post-traitement seul |
 | `dist/radwhisper-cli fichier dictee.m4a --repeter 3` | transcription d'un fichier et mesure de latence |
 | `dist/radwhisper-cli telecharger` | pré-téléchargement du modèle |
 | `dist/radwhisper-cli llm "texte"` | test du niveau 2 |
+| `dist/radwhisper-cli modeles` | modèles personnalisés et modèle actif |
+| `dist/radwhisper-cli echantillon audio.wav "texte"` | ajout d'un exemple d'entraînement |
 
-## 7. Développement
+## 8. Développement
 ```
 Sources/RadWhisperCore/    logique pure (commandes, typographie, lexique, modèles, garde-fous) — compile aussi sous Linux
 Sources/RadWhisperEngine/  WhisperKit, client LLM local, fichiers de configuration
@@ -176,7 +194,9 @@ Sources/RadWhisper/        application : barre des menus, raccourcis, micro, col
 Sources/radwhisper-cli/    outil de diagnostic
 Tests/RadWhisperCoreChecks vérifications : swift run rw-checks
 Defaults/                  config.json, lexique.json, macros/ (copiés au premier lancement)
+training/                  entraînement LoRA + conversion CoreML (Python, lancé par l'atelier)
 .gitea/workflows/ci.yml    CI sur le runner macOS : vérifications, build, test audio de bout en bout, artefact
+.gitea/workflows/entrainement.yml  chaîne d'entraînement complète (whisper-tiny, voix de synthèse)
 ```
 Lancer les vérifications :
 ```bash
@@ -184,8 +204,8 @@ swift run rw-checks
 ```
 Choix d'architecture : voir [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-## 8. Confidentialité
+## 9. Confidentialité
 - La transcription et le post-traitement se font sur la machine. Le seul accès réseau est le **téléchargement initial du modèle** (Hugging Face), à désactiver ensuite avec `hors_ligne`.
 - Le LLM n'est joignable qu'en boucle locale.
 - Le texte dicté n'est **jamais journalisé** (`journaliser_texte` est à `false` par défaut), et l'historique reste en mémoire.
-- L'audio n'est jamais écrit sur disque.
+- L'audio des dictées n'est jamais écrit sur disque. Seuls les exemples que vous validez dans l'atelier sont conservés, dans `entrainement/` (exclu des sauvegardes Time Machine), et restent sur le Mac.

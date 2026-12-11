@@ -11,6 +11,8 @@ struct WorkshopView: View {
                 ReadingTab(model: model).tabItem { Text("Lecture guidée") }.tag(WorkshopModel.Tab.reading)
                 DictationTab(model: model).tabItem { Text("Dictée et correction") }.tag(WorkshopModel.Tab.dictation)
                 DataTab(model: model).tabItem { Text("Données") }.tag(WorkshopModel.Tab.data)
+                TrainingTab(model: model, runner: model.training).tabItem { Text("Entraînement") }
+                    .tag(WorkshopModel.Tab.training)
             }
             .padding(12)
             Divider()
@@ -273,8 +275,7 @@ struct DataTab: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Objectif : 30 à 60 min pour un premier gain, 2 à 5 h pour un gain net.")
                     ProgressView(value: min(1, s.seconds / 3600)) { Text("Vers 1 h d'enregistrements") }
-                    Text("L'entraînement du modèle sur ces exemples arrive dans la prochaine version de RadWhisper.")
-                        .font(.caption).foregroundStyle(.secondary)
+                    Button("Aller à l'entraînement…") { model.tab = .training }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -306,5 +307,203 @@ struct DataTab: View {
             Text(value).font(.title2.monospacedDigit())
             Text(title).font(.caption).foregroundStyle(.secondary)
         }
+    }
+}
+
+// MARK: - Entraînement
+
+struct TrainingTab: View {
+    @ObservedObject var model: WorkshopModel
+    @ObservedObject var runner: TrainingRunner
+
+    var body: some View {
+        let count = model.samples.count
+        let missing = max(0, TrainingRunner.minimumSamples - count)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Adapter Whisper à votre voix et à votre vocabulaire").font(.headline)
+                Text("""
+                    Le modèle apprend à partir de vos lectures et dictées corrigées. L'entraînement se fait \
+                    entièrement sur ce Mac (GPU Apple) et dure de 20 min à 1 h. Un modèle n'est installé \
+                    que s'il fait moins d'erreurs que le modèle actuel sur des exemples mis de côté.
+                    """)
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+
+                HStack(spacing: 28) {
+                    stat("\(count)", "exemples")
+                    stat(String(format: "%.0f min", model.stats.seconds / 60), "d'enregistrements")
+                    ProgressView(value: min(1, model.stats.seconds / 3600)) {
+                        Text("Conseillé : 30 à 60 min pour un premier gain")
+                    }
+                    .frame(maxWidth: 320)
+                }
+
+                if runner.isRunning {
+                    running
+                } else {
+                    HStack(spacing: 12) {
+                        Button("Entraîner") { model.startTraining() }
+                            .keyboardShortcut(.defaultAction)
+                            .disabled(missing > 0)
+                        if missing > 0 {
+                            Text("Encore \(missing) exemples nécessaires (lecture guidée ou dictée).")
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Text("1re fois : ~4 Go à télécharger (outils Python et modèle public, aucune donnée envoyée).")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    outcome
+                }
+
+                models
+
+                DisclosureGroup("Journal technique") {
+                    ScrollView {
+                        Text(runner.log.suffix(200).joined(separator: "\n"))
+                            .font(.system(.caption, design: .monospaced))
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(height: 160)
+                }
+            }
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var running: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 8) {
+                ProgressView(value: runner.overallProgress) {
+                    Text(runner.stepTitle).font(.headline)
+                } currentValueLabel: {
+                    Text(runner.message).lineLimit(2)
+                }
+                HStack(alignment: .top, spacing: 18) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        ForEach(Array(TrainingRunner.steps.enumerated()), id: \.offset) { i, step in
+                            HStack(spacing: 6) {
+                                Image(systemName: i < runner.stepIndex ? "checkmark.circle.fill"
+                                      : i == runner.stepIndex ? "circle.dotted" : "circle")
+                                    .foregroundStyle(i < runner.stepIndex ? Color.green : Color.secondary)
+                                Text(step.title).foregroundStyle(i == runner.stepIndex ? Color.primary : Color.secondary)
+                            }
+                            .font(.callout)
+                        }
+                    }
+                    Spacer()
+                    VStack(alignment: .trailing, spacing: 8) {
+                        if let start = runner.startedAt {
+                            TimelineView(.periodic(from: start, by: 1)) { ctx in
+                                Text(Self.elapsed(ctx.date.timeIntervalSince(start))).monospacedDigit()
+                            }
+                        }
+                        Button("Annuler", role: .destructive) { runner.cancel() }
+                    }
+                }
+                Text("Vous pouvez fermer cette fenêtre : l'entraînement continue. La dictée reste possible mais plus lente.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    @ViewBuilder private var outcome: some View {
+        switch runner.state {
+        case .failed(let m):
+            Label(m, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
+        case .cancelled:
+            Label("Entraînement annulé.", systemImage: "xmark.circle").foregroundStyle(.secondary)
+        case .finished:
+            if let r = runner.result {
+                GroupBox {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label(r.installe ? "Nouveau modèle « \(r.nom) » : \(r.summary)"
+                                         : "Pas d'amélioration (\(r.summary)) : modèle non installé.",
+                              systemImage: r.installe ? "checkmark.seal.fill" : "info.circle")
+                            .font(.headline)
+                            .foregroundStyle(r.installe ? Color.green : Color.primary)
+                        if r.installe {
+                            if model.controller.activeModel == r.nom {
+                                Text("Ce modèle est utilisé pour la dictée.").foregroundStyle(.secondary)
+                            } else {
+                                Button("Utiliser ce modèle pour la dictée") { model.useModel(r.nom) }
+                            }
+                        } else {
+                            Text("Ajoutez des exemples (surtout des dictées corrigées) puis réessayez.")
+                                .foregroundStyle(.secondary)
+                        }
+                        if let ex = r.exemples, !ex.isEmpty {
+                            Divider()
+                            Text("Exemples de contrôle (jamais vus pendant l'entraînement)").font(.caption.bold())
+                            ForEach(Array(ex.prefix(4).enumerated()), id: \.offset) { _, e in
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text("Attendu : \(e.attendu)")
+                                    Text("Avant : \(e.avant)").foregroundStyle(.secondary)
+                                    Text("Après : \(e.apres)").foregroundStyle(.secondary)
+                                }
+                                .font(.caption).textSelection(.enabled)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        default:
+            EmptyView()
+        }
+    }
+
+    private var models: some View {
+        let configured = model.controller.settings.stt.modele
+        let active = model.controller.activeModel
+        return GroupBox("Modèles disponibles") {
+            VStack(alignment: .leading, spacing: 6) {
+                modelRow(name: "Modèle de base", detail: configured, isActive: active == configured,
+                         use: { model.useModel(nil) }, delete: nil)
+                ForEach(ModelCatalog.personalModels()) { p in
+                    modelRow(name: p.name, detail: p.report.map { r in
+                                 "\(r.summary) · \(r.echantillonsEntrainement ?? 0) exemples"
+                             } ?? "",
+                             isActive: active == p.name,
+                             use: { model.useModel(p.name) },
+                             delete: { model.deleteModel(p.name) })
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func modelRow(name: String, detail: String, isActive: Bool,
+                          use: @escaping () -> Void, delete: (() -> Void)?) -> some View {
+        HStack {
+            Image(systemName: isActive ? "largecircle.fill.circle" : "circle")
+                .foregroundStyle(isActive ? Color.accentColor : Color.secondary)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(name)
+                Text(detail).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if !isActive { Button("Utiliser", action: use) }
+            if let delete {
+                Button(action: delete) { Image(systemName: "trash") }
+                    .buttonStyle(.borderless).disabled(isActive)
+            }
+        }
+    }
+
+    private func stat(_ value: String, _ title: String) -> some View {
+        VStack(alignment: .leading) {
+            Text(value).font(.title2.monospacedDigit())
+            Text(title).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    static func elapsed(_ s: TimeInterval) -> String {
+        let t = Int(s)
+        return t >= 3600 ? String(format: "%d h %02d min", t / 3600, (t % 3600) / 60)
+                         : String(format: "%d min %02d s", t / 60, t % 60)
     }
 }
