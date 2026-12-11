@@ -45,8 +45,9 @@ jobs:
             head -40 /tmp/rw-dfn.txt
             echo "code de sortie : $code"
             if [ $code -ne 0 ]; then
-              sleep 3
-              R=$(ls -t ~/Library/Logs/DiagnosticReports/radwhisper-cli* 2>/dev/null | head -1)
+              echo "── Pile au moment de l'arrêt (lldb)"
+              lldb --batch -o run -o "bt 30" -o "register read pc" -- ./dist/radwhisper-cli fichier /tmp/rw-dictee.aiff --bruit deepfilter 2>&1 | tail -60
+              R=$(ls -t /Users/runner/Library/Logs/DiagnosticReports/radwhisper-cli* 2>/dev/null | head -1)
               if [ -n "$R" ]; then
                 echo "── Rapport : $R"
                 python3 scripts/crash-report.py "$R"
