@@ -9,7 +9,11 @@ import Foundation
 ///   tampon circulaire de pré-enregistrement, pour ne jamais couper le début
 ///   du premier mot.
 final class AudioRecorder {
-    private let engine = AVAudioEngine()
+    /// Recréé à chaque changement de micro : un moteur déjà utilisé garde
+    /// souvent le format de l'ancien périphérique.
+    private var engine = AVAudioEngine()
+    private var selectedDevice: AudioDeviceID?
+    private var configObserver: NSObjectProtocol?
     private let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
     private var converter: AVAudioConverter?
     private let lock = NSLock()
@@ -30,19 +34,36 @@ final class AudioRecorder {
         self.alwaysOn = alwaysOn
         prerollCount = max(0, prerollMs) * 16
         deviceName = nil
+        selectedDevice = nil
         if !deviceSubstring.isEmpty {
             if let (id, name) = Self.findInputDevice(containing: deviceSubstring) {
-                setInputDevice(id)
+                selectedDevice = id
                 deviceName = name
             } else {
                 Log.app.error("Micro « \(deviceSubstring, privacy: .public) » introuvable : micro par défaut utilisé")
-                if let d = Self.defaultInputDevice() { setInputDevice(d) }
             }
-        } else if let d = Self.defaultInputDevice() {
-            // Revenir au micro par défaut du système après un autre choix
-            setInputDevice(d)
         }
+        if selectedDevice == nil { selectedDevice = Self.defaultInputDevice() }
+        rebuildEngine()
         if alwaysOn { try? startEngine() }
+    }
+
+    /// Nouveau moteur branché sur le micro choisi.
+    private func rebuildEngine() {
+        if let o = configObserver { NotificationCenter.default.removeObserver(o) }
+        engine = AVAudioEngine()
+        if let id = selectedDevice { setInputDevice(id) }
+        // Micro débranché, changement de format… : on repart sur un moteur neuf
+        configObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+        ) { [weak self] _ in
+            guard let self else { return }
+            Log.app.info("Configuration audio modifiée : moteur reconstruit")
+            let wasRunning = self.running
+            self.stopEngine()
+            self.rebuildEngine()
+            if wasRunning { try? self.startEngine() }
+        }
     }
 
     // MARK: - Enregistrement
@@ -71,18 +92,35 @@ final class AudioRecorder {
     // MARK: - Moteur
 
     private func startEngine() throws {
-        let input = engine.inputNode
-        let format = input.outputFormat(forBus: 0)
-        guard format.sampleRate > 0, format.channelCount > 0 else {
-            throw NSError(domain: "RadWhisper", code: 1, userInfo: [NSLocalizedDescriptionKey: "Aucun micro disponible."])
+        var input = engine.inputNode
+        // Format réel du micro (fréquence et canaux) : un tap dont la fréquence
+        // diffère de celle du matériel fait planter l'application.
+        var hw = input.inputFormat(forBus: 0)
+        if hw.sampleRate <= 0 || hw.channelCount == 0 {
+            rebuildEngine()
+            input = engine.inputNode
+            hw = input.inputFormat(forBus: 0)
         }
-        converter = AVAudioConverter(from: format, to: target)
+        guard hw.sampleRate > 0, hw.channelCount > 0,
+              let tapFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: hw.sampleRate,
+                                            channels: hw.channelCount, interleaved: false) else {
+            throw NSError(domain: "RadWhisper", code: 1, userInfo: [NSLocalizedDescriptionKey:
+                "Micro inutilisable (\(deviceName ?? "micro par défaut")) : choisissez-en un autre dans le menu Micro."])
+        }
+        Log.app.info("Micro : \(hw.sampleRate, privacy: .public) Hz, \(hw.channelCount, privacy: .public) canal(aux)")
+        converter = AVAudioConverter(from: tapFormat, to: target)
         input.removeTap(onBus: 0)
-        input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+        input.installTap(onBus: 0, bufferSize: 1024, format: tapFormat) { [weak self] buffer, _ in
             self?.handle(buffer)
         }
         engine.prepare()
-        try engine.start()
+        do {
+            try engine.start()
+        } catch {
+            input.removeTap(onBus: 0)
+            throw NSError(domain: "RadWhisper", code: 2, userInfo: [NSLocalizedDescriptionKey:
+                "Impossible de démarrer le micro \(deviceName ?? "") : \(error.localizedDescription)"])
+        }
         running = true
     }
 
@@ -95,6 +133,9 @@ final class AudioRecorder {
     }
 
     private func handle(_ buffer: AVAudioPCMBuffer) {
+        if converter?.inputFormat != buffer.format {
+            converter = AVAudioConverter(from: buffer.format, to: target)
+        }
         guard let converter else { return }
         let ratio = target.sampleRate / buffer.format.sampleRate
         let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio + 32)
