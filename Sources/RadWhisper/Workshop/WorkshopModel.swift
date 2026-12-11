@@ -104,8 +104,9 @@ final class WorkshopModel: ObservableObject {
 
     static func readDocument(_ url: URL) -> String? {
         if ["txt", "md", "text"].contains(url.pathExtension.lowercased()) {
-            return try? String(contentsOf: url, encoding: .utf8)
-                ?? String(contentsOf: url, encoding: .isoLatin1)
+            // UTF-8, sinon Latin-1 (fichiers texte Windows)
+            return (try? String(contentsOf: url, encoding: .utf8))
+                ?? (try? String(contentsOf: url, encoding: .isoLatin1))
         }
         guard let attr = try? NSAttributedString(url: url, options: [:], documentAttributes: nil) else { return nil }
         return attr.string
