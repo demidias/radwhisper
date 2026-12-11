@@ -57,8 +57,8 @@ struct CorpusTab: View {
             }
             .frame(minWidth: 240, maxWidth: 320)
 
-            if let id = model.selectedReportID, let report = model.corpus.first(where: { $0.id == id }) {
-                ReportEditor(model: model, report: report).id(id)
+            if let id = model.selectedReportID, model.corpus.contains(where: { $0.id == id }) {
+                ReportEditor(model: model, id: id).id(id)
             } else {
                 Text("Ajoutez un compte rendu pour commencer.").foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -67,27 +67,36 @@ struct CorpusTab: View {
     }
 }
 
+// Pas de @State : avec les seuls outils en ligne de commande (sans Xcode),
+// les macros de SwiftUI ne sont pas disponibles. On édite directement le modèle.
 struct ReportEditor: View {
     @ObservedObject var model: WorkshopModel
-    @State var report: CorpusReport
+    let id: UUID
+
+    private var binding: Binding<CorpusReport> {
+        Binding(
+            get: { model.corpus.first { $0.id == id } ?? CorpusReport(id: id, titre: "", type: "Autre", texte: "") },
+            set: { model.updateReport($0) })
+    }
 
     var body: some View {
+        let report = binding.wrappedValue
+        let b = binding
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                TextField("Titre", text: $report.titre).textFieldStyle(.roundedBorder)
-                Picker("", selection: $report.type) {
+                TextField("Titre", text: b.titre).textFieldStyle(.roundedBorder)
+                Picker("", selection: b.type) {
                     ForEach(CorpusReport.types, id: \.self) { Text($0).tag($0) }
                 }
                 .frame(width: 160)
             }
-            TextEditor(text: $report.texte)
+            TextEditor(text: b.texte)
                 .font(.system(size: 13))
                 .border(Color.secondary.opacity(0.3))
             HStack {
                 Button("Supprimer", role: .destructive) { model.deleteReport(report.id) }
                 Spacer()
                 Button("Lire ce compte rendu") {
-                    model.updateReport(report)
                     model.readingReportID = report.id
                     model.readingIndex = 0
                     model.tab = .reading
@@ -96,7 +105,6 @@ struct ReportEditor: View {
             }
         }
         .padding(.leading, 8)
-        .onChange(of: report) { _, new in model.updateReport(new) }
     }
 }
 
