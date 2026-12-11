@@ -92,11 +92,30 @@ final class DictationController {
     /// Vrai quand le raccourci de dictée est opérationnel.
     private(set) var hotkeysActive = false
 
+    /// Réglages HID effectifs : ceux de l'assistant (UserDefaults) s'il a été
+    /// utilisé, sinon ceux de config.json.
+    var hidSettings: AppSettings.HID {
+        guard let saved = HIDSetupStore.load() else { return settings.hid }
+        var h = settings.hid
+        h.actif = true
+        h.vendorId = saved.vendorId
+        h.productId = saved.productId
+        h.boutons = saved.boutons
+        h.exclusif = saved.exclusif
+        return h
+    }
+
+    /// Faux pendant l'assistant de configuration (les boutons ne dictent pas).
+    private var hidSuspended = false
+
+    func suspendHID() { hidSuspended = true; hid.stop() }
+    func resumeHID() { hidSuspended = false; startHID() }
+
     private func startHID() {
         hid.stop()
-        guard settings.hid.actif || learningHID else { return }
+        let h = hidSettings
+        guard !hidSuspended, h.actif || learningHID else { return }
         hid.onButton = { [weak self] action, pressed in self?.handleHID(action, pressed) }
-        let h = settings.hid
         if !hid.start(vendorID: h.vendorId, productID: h.productId, exclusive: h.exclusif, buttons: h.boutons) {
             Permissions.requestInputMonitoring()
         }
@@ -525,10 +544,10 @@ final class DictationController {
 
     func startHIDLearning() {
         learningHID = true
-        hid.onLearn = { [weak self] key, value in
-            self?.hud.show(.info, "Bouton \(key) = \(value)", autoHide: 4)
+        hid.onLearn = { [weak self] key, pressed in
+            if pressed { self?.hud.show(.info, "Bouton \(key)", autoHide: 4) }
         }
-        let h = settings.hid
+        let h = hidSettings
         if !hid.start(vendorID: h.vendorId, productID: h.productId, exclusive: false, buttons: [:]) {
             Permissions.requestInputMonitoring()
         }

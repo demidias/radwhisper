@@ -175,10 +175,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(item("Ouvrir le dossier de configuration", #selector(openConfig)))
         menu.addItem(item("Recharger la configuration", #selector(reload)))
 
-        let hidItem = item(controller.isLearningHID ? "Terminer l'identification des boutons"
-                                                    : "Identifier les boutons du micro USB…", #selector(toggleHIDLearning))
-        menu.addItem(hidItem)
-        menu.addItem(item("Périphériques USB/HID connectés…", #selector(listHID)))
+        // Micro de dictée USB (SpeechMike, PowerMic…)
+        let saved = HIDSetupStore.load()
+        menu.addItem(item(saved.map { "Micro de dictée : \($0.deviceName) (\($0.boutons.count) bouton(s))…" }
+                          ?? "Configurer le micro de dictée (SpeechMike, PowerMic)…", #selector(setupHID)))
+        let hidAdv = NSMenuItem(title: "Micro de dictée : diagnostic", action: nil, keyEquivalent: "")
+        let ha = NSMenu()
+        ha.addItem(item(controller.isLearningHID ? "Terminer l'identification des boutons"
+                                                 : "Afficher les codes des boutons pressés", #selector(toggleHIDLearning)))
+        ha.addItem(item("Périphériques USB/HID connectés…", #selector(listHID)))
+        hidAdv.submenu = ha
+        menu.addItem(hidAdv)
 
         let perms = NSMenuItem(title: "Autorisations", action: nil, keyEquivalent: "")
         let pm = NSMenu()
@@ -318,6 +325,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func openConfig() {
         ConfigStore.installDefaultsIfNeeded()
         NSWorkspace.shared.open(ConfigStore.directory)
+    }
+
+    @objc private func setupHID() {
+        if controller.isLearningHID { controller.stopHIDLearning() }
+        HIDSetupAssistant(controller: controller).run()
     }
 
     @objc private func toggleHIDLearning() {

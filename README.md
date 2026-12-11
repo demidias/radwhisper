@@ -149,14 +149,15 @@ Activez-le ensuite par **menu ▸ Mise en forme par LLM local**, ou avec `"actif
   ```
 
 ## 5. Micro de dictée USB (SpeechMike, PowerMic)
-1. Choisir le micro : **menu ▸ Micro** (ou `"audio": { "peripherique": "SpeechMike" }` dans config.json, une partie du nom suffit).
-2. Trouver les identifiants : **menu ▸ Périphériques USB/HID connectés…** affiche `vendor_id` et `product_id`.
-3. Renseigner la section `hid` de `config.json` (`"actif": true`, `vendor_id`, `product_id`), recharger la configuration, puis choisir **menu ▸ Identifier les boutons du micro USB…** et presser chaque bouton. Le HUD affiche son code, par exemple `0xff00:0x3 = 1`.
-4. Associer chaque code à une action :
-   ```json
-   "boutons": { "0xff00:0x3": "dicter", "0xff00:0x5": "champ_suivant", "0xff00:0x6": "champ_precedent" }
-   ```
-   Actions disponibles : `dicter` (maintenir), `bascule`, `champ_suivant`, `champ_precedent`, `annuler`, `recoller`.
+**Menu ▸ Configurer le micro de dictée (SpeechMike, PowerMic)…** : l'assistant
+1. détecte le micro (Philips, Nuance, Olympus, ou choix dans la liste des périphériques USB) ;
+2. demande l'autorisation **Surveillance de l'entrée**, sans laquelle macOS ne transmet pas les boutons (après l'avoir accordée, relancez RadWhisper) ;
+3. demande d'appuyer sur le bouton voulu pour chaque action : dicter en maintenant (Record, ou curseur en position Lecture), démarrer/arrêter, champ suivant/précédent, annuler, recoller. **Passer** laisse une action sans bouton ;
+4. propose d'utiliser aussi le micro du périphérique pour le son (sinon : **menu ▸ Micro**).
+
+Le réglage est enregistré par l'app et prime sur la section `hid` de `config.json`. Relancer l'assistant permet de refaire ou de **désactiver** les boutons. Quittez Philips SpeechControl / SpeechExec s'ils sont ouverts : ils peuvent réserver le micro.
+
+Réglage manuel (avancé) : **menu ▸ Micro de dictée : diagnostic ▸ Afficher les codes des boutons pressés**, puis dans `config.json` : `"hid": { "actif": true, "boutons": { "0xff00:0x3": "dicter", "0xff00:0x1=4": "champ_suivant" } }`. La forme `=valeur` concerne les micros qui codent plusieurs boutons dans un même élément.
 
 Si votre micro est configuré en mode « clavier » (ses boutons envoient des touches F), utilisez plutôt ces touches dans `"raccourcis"`, par exemple `"dicter": "f13"`. `"exclusif": true` empêche les boutons d'envoyer en plus leurs touches au système.
 

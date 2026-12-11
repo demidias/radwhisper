@@ -120,14 +120,16 @@
   },
 
   "hid": {
-    // Boutons d'un micro de dictée USB (SpeechMike, PowerMic…)
+    // Boutons d'un micro de dictée USB (SpeechMike, PowerMic…).
+    // Plus simple : menu ▸ « Configurer le micro de dictée… » (l'assistant
+    // enregistre ses propres réglages, prioritaires sur cette section).
     "actif": false,
     // Identifiants en décimal. Philips = 2321 (0x0911), Nuance = 1364 (0x0554)
     "vendor_id": 2321,
     "product_id": 0,
     // Prise exclusive : les boutons n'envoient plus de touches au système
     "exclusif": false,
-    // "page:usage" (affichés par menu ▸ « Identifier les boutons du micro »)
+    // "page:usage" ou "page:usage=valeur" (menu ▸ Micro de dictée : diagnostic)
     // → "dicter", "bascule", "champ_suivant", "champ_precedent", "annuler", "recoller"
     "boutons": {}
   },
