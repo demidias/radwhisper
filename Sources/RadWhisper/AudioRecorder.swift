@@ -164,7 +164,10 @@ final class AudioRecorder {
             var nameSize = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
             guard AudioObjectGetPropertyData(id, &nameAddr, 0, nil, &nameSize, &name) == noErr,
                   let n = name?.takeRetainedValue() else { return nil }
-            return (id, n as String)
+            // Périphériques internes de CoreAudio (agrégats créés par d'autres apps)
+            let str = n as String
+            if str.hasPrefix("CADefaultDeviceAggregate") || str.hasPrefix("CA") && str.contains("Aggregate") { return nil }
+            return (id, str)
         }
     }
 
