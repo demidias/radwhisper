@@ -14,7 +14,8 @@ BUILD="${BUILD_NUMBER:-$(git rev-list --count HEAD 2>/dev/null || echo 1)}"
 IDENTITY="${SIGN_IDENTITY:--}"
 
 echo "▸ Compilation (release)…"
-swift build -c release --arch arm64
+swift build -c release --arch arm64 --product RadWhisper
+swift build -c release --arch arm64 --product radwhisper-cli
 BIN="$(swift build -c release --arch arm64 --show-bin-path)"
 
 APP="dist/RadWhisper.app"
