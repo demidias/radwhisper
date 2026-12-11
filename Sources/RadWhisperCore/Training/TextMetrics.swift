@@ -125,3 +125,116 @@ public enum WAVFile {
         return out
     }
 }
+
+/// Erreurs graves d'une transcription : celles qui changent le sens d'un
+/// compte rendu (côté, chiffres et mesures, négations, termes du lexique).
+///
+/// Les mots sont alignés (distance d'édition) ; une erreur est grave quand
+/// un mot critique attendu est remplacé ou omis, ou quand un mot critique
+/// apparaît à tort.
+public enum CriticalErrors {
+    public enum Category: String, Codable, Sendable, CaseIterable {
+        case cote, chiffre, negation, lexique
+        public var label: String {
+            switch self {
+            case .cote: return "côté"
+            case .chiffre: return "chiffre"
+            case .negation: return "négation"
+            case .lexique: return "terme du lexique"
+            }
+        }
+    }
+
+    public struct Erreur: Codable, Equatable, Sendable {
+        public var categorie: Category
+        /// Mot attendu ("" : mot ajouté à tort)
+        public var attendu: String
+        /// Mot obtenu ("" : mot omis)
+        public var obtenu: String
+    }
+
+    public struct Report: Codable, Equatable, Sendable {
+        /// Mots critiques dans le texte attendu
+        public var motsCritiques = 0
+        public var erreurs: [Erreur] = []
+        public init() {}
+        public mutating func add(_ r: Report) {
+            motsCritiques += r.motsCritiques
+            erreurs += r.erreurs
+        }
+    }
+
+    static let sides: Set<String> = [
+        "droit", "droite", "droits", "droites", "gauche", "gauches",
+        "bilatéral", "bilatérale", "bilatéraux", "bilatérales",
+        "homolatéral", "homolatérale", "controlatéral", "controlatérale",
+    ]
+    static let negations: Set<String> = [
+        "pas", "sans", "absence", "aucun", "aucune", "ni", "non", "négatif", "négative", "négatifs", "négatives",
+    ]
+    static let numberWords: Set<String> = [
+        "deux", "trois", "quatre", "cinq", "six", "sept", "huit", "neuf", "dix", "onze", "douze", "treize",
+        "quatorze", "quinze", "seize", "vingt", "trente", "quarante", "cinquante", "soixante", "cent", "mille",
+    ]
+
+    /// Mots (≥ 4 lettres) des termes du lexique, en minuscules.
+    public static func lexiconWords(_ terms: [String]) -> Set<String> {
+        Set(terms.flatMap { TextMetrics.words($0) }.filter { $0.count >= 4 })
+    }
+
+    public static func category(_ w: String, lexicon: Set<String>) -> Category? {
+        if sides.contains(w) { return .cote }
+        if negations.contains(w) { return .negation }
+        if w.contains(where: \.isNumber) || numberWords.contains(w) { return .chiffre }
+        if lexicon.contains(w) { return .lexique }
+        return nil
+    }
+
+    public static func analyze(reference: String, hypothesis: String, lexicon: Set<String> = []) -> Report {
+        let r = TextMetrics.words(reference), h = TextMetrics.words(hypothesis)
+        var report = Report()
+        report.motsCritiques = r.filter { category($0, lexicon: lexicon) != nil }.count
+        for (a, b) in align(r, h) {
+            switch (a, b) {
+            case let (x?, y?) where x != y:
+                if let c = category(x, lexicon: lexicon) ?? category(y, lexicon: lexicon) {
+                    report.erreurs.append(Erreur(categorie: c, attendu: x, obtenu: y))
+                }
+            case let (x?, nil):
+                if let c = category(x, lexicon: lexicon) { report.erreurs.append(Erreur(categorie: c, attendu: x, obtenu: "")) }
+            case let (nil, y?):
+                if let c = category(y, lexicon: lexicon) { report.erreurs.append(Erreur(categorie: c, attendu: "", obtenu: y)) }
+            default:
+                break
+            }
+        }
+        return report
+    }
+
+    /// Alignement mot à mot (nil = omission / ajout).
+    static func align(_ a: [String], _ b: [String]) -> [(String?, String?)] {
+        let n = a.count, m = b.count
+        var d = [[Int]](repeating: [Int](repeating: 0, count: m + 1), count: n + 1)
+        for i in 0...n { d[i][0] = i }
+        for j in 0...m { d[0][j] = j }
+        if n > 0 && m > 0 {
+            for i in 1...n {
+                for j in 1...m {
+                    d[i][j] = min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1))
+                }
+            }
+        }
+        var out: [(String?, String?)] = []
+        var i = n, j = m
+        while i > 0 || j > 0 {
+            if i > 0 && j > 0 && d[i][j] == d[i - 1][j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1) {
+                out.append((a[i - 1], b[j - 1])); i -= 1; j -= 1
+            } else if i > 0 && d[i][j] == d[i - 1][j] + 1 {
+                out.append((a[i - 1], nil)); i -= 1
+            } else {
+                out.append((nil, b[j - 1])); j -= 1
+            }
+        }
+        return out.reversed()
+    }
+}

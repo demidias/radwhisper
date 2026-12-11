@@ -300,12 +300,19 @@ struct DataTab: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            BenchBox(model: model)
             NoiseComparisonBox(model: model)
             Table(model.samples) {
                 TableColumn("Date") { Text($0.date.formatted(date: .abbreviated, time: .shortened)) }.width(130)
                 TableColumn("Source") { Text($0.source == "lecture" ? "Lecture" : "Dictée") }.width(60)
                 TableColumn("Durée") { Text(String(format: "%.1f s", $0.duree)) }.width(50)
                 TableColumn("Texte") { Text($0.texteEcrit).lineLimit(1) }
+                TableColumn("Banc") { sample in
+                    Toggle("", isOn: Binding(get: { sample.isBench }, set: { model.setBench(sample, $0) }))
+                        .labelsHidden()
+                        .help("Réservé au banc d'essai : sert à mesurer, jamais à entraîner")
+                }
+                .width(40)
                 TableColumn("") { sample in
                     HStack {
                         Button { model.play(sample) } label: { Image(systemName: "play.fill") }.buttonStyle(.borderless)
@@ -329,6 +336,83 @@ struct DataTab: View {
             Text(value).font(.title2.monospacedDigit())
             Text(title).font(.caption).foregroundStyle(.secondary)
         }
+    }
+}
+
+struct BenchBox: View {
+    @ObservedObject var model: WorkshopModel
+
+    var body: some View {
+        let bench = model.benchSamples.count
+        GroupBox("Banc d'essai : mesurer chaque modèle sur les mêmes phrases") {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(bench >= 5
+                     ? "\(bench) exemples réservés : jamais utilisés pour entraîner. La mesure utilise la chaîne complète de la dictée (réduction du bruit, vocabulaire, post-traitement)."
+                     : "Réservez une partie de vos exemples (un quart conseillé) pour mesurer de façon fiable chaque modèle, d'un entraînement à l'autre.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    if model.benchRunning {
+                        ProgressView(value: model.benchProgress).frame(width: 220)
+                        Text(model.benchStatus).font(.caption).foregroundStyle(.secondary)
+                        Button("Arrêter") { model.cancelBench() }
+                    } else {
+                        if bench < 5 {
+                            Button("Créer le banc d'essai (\(TrainingStore.benchSize(for: model.samples.count)) exemples)") {
+                                model.createBench()
+                            }
+                            .disabled(model.samples.count < 10)
+                        } else {
+                            Button("Mesurer le modèle actuel (\(model.controller.activeModel))") { model.measureBench() }
+                        }
+                        if !model.benchStatus.isEmpty {
+                            Text(model.benchStatus).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                if !model.benchResults.isEmpty {
+                    Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 2) {
+                        GridRow {
+                            Text("Date"); Text("Modèle"); Text("Bruit"); Text("Mots erronés"); Text("Erreurs graves")
+                        }
+                        .font(.caption.bold())
+                        ForEach(model.benchResults.suffix(6).reversed()) { r in
+                            GridRow {
+                                Text(r.date.formatted(date: .abbreviated, time: .shortened))
+                                Text(r.modele).lineLimit(1)
+                                Text(AudioCleanup.Strength(rawValue: r.reductionBruit)?.label ?? r.reductionBruit).lineLimit(1)
+                                Text(String(format: "%.1f %%", r.wer * 100)).monospacedDigit()
+                                Text("\(r.graves.erreurs.count) / \(r.graves.motsCritiques) mots critiques").monospacedDigit()
+                                    .foregroundStyle(r.graves.erreurs.isEmpty ? Color.green : Color.primary)
+                            }
+                            .font(.caption)
+                        }
+                    }
+                    if let last = model.benchResults.last, !last.graves.erreurs.isEmpty {
+                        DisclosureGroup("Erreurs graves de la dernière mesure (\(last.graves.erreurs.count))") {
+                            CriticalErrorList(errors: last.graves.erreurs)
+                        }
+                        .font(.caption)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+/// « côté : droit → gauche », « chiffre : 12 → (omis) »…
+struct CriticalErrorList: View {
+    let errors: [CriticalErrors.Erreur]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            ForEach(Array(errors.prefix(20).enumerated()), id: \.offset) { _, e in
+                Text("\(e.categorie.label) : \(e.attendu.isEmpty ? "(ajouté)" : e.attendu) → \(e.obtenu.isEmpty ? "(omis)" : e.obtenu)")
+                    .font(.caption.monospaced())
+            }
+        }
+        .textSelection(.enabled)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -399,7 +483,8 @@ struct TrainingTab: View {
                 Text("""
                     Le modèle apprend à partir de vos lectures et dictées corrigées. L'entraînement se fait \
                     entièrement sur ce Mac (GPU Apple) et dure de 20 min à 1 h. Un modèle n'est installé \
-                    que s'il fait moins d'erreurs que le modèle actuel sur des exemples mis de côté.
+                    que s'il fait moins d'erreurs que le modèle actuel, et pas plus d'erreurs graves \
+                    (côté, chiffres, négations, termes du lexique), sur le banc d'essai.
                     """)
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
 
@@ -412,7 +497,12 @@ struct TrainingTab: View {
                     .frame(maxWidth: 320)
                 }
 
-                if runner.isRunning {
+                if model.preparingAudio {
+                    ProgressView(value: model.preparingProgress) {
+                        Text("Préparation du son comme en dictée…")
+                    }
+                    .frame(maxWidth: 420)
+                } else if runner.isRunning {
                     running
                 } else {
                     HStack(spacing: 12) {
@@ -488,6 +578,9 @@ struct TrainingTab: View {
         switch runner.state {
         case .failed(let m):
             Label(m, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
+            if TrainingRunner.conversionPending {
+                conversionRetry
+            }
         case .cancelled:
             Label("Entraînement annulé.", systemImage: "xmark.circle").foregroundStyle(.secondary)
         case .finished:
@@ -509,6 +602,20 @@ struct TrainingTab: View {
                             Text("Ajoutez des exemples (surtout des dictées corrigées) puis réessayez.")
                                 .foregroundStyle(.secondary)
                         }
+                        Text(([r.bancEssai == true ? "Mesuré sur le banc d'essai" : "Mesuré sur un tirage de contrôle (créez un banc d'essai pour une mesure stable)",
+                              (r.audioNettoye ?? 0) > 0 ? "son nettoyé comme en dictée" : nil] as [String?])
+                                .compactMap { $0 }.joined(separator: " · "))
+                            .font(.caption).foregroundStyle(.secondary)
+                        if let g = r.erreursGraves, !g.isEmpty {
+                            DisclosureGroup("Erreurs graves restantes (\(r.gravesApres ?? g.count) sur \(r.motsCritiques ?? 0) mots critiques)") {
+                                CriticalErrorList(errors: g)
+                            }
+                            .font(.caption)
+                        }
+                        if r.installe {
+                            Text("Mesurez-le aussi dans Données ▸ Banc d'essai : c'est la mesure avec la vraie chaîne de dictée.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                         if let ex = r.exemples, !ex.isEmpty {
                             Divider()
                             Text("Exemples de contrôle (jamais vus pendant l'entraînement)").font(.caption.bold())
@@ -526,7 +633,17 @@ struct TrainingTab: View {
                 }
             }
         default:
-            EmptyView()
+            if TrainingRunner.conversionPending {
+                conversionRetry
+            }
+        }
+    }
+
+    private var conversionRetry: some View {
+        HStack {
+            Button("Relancer la conversion") { runner.start(resumeConversion: true) }
+            Text("Le dernier modèle entraîné n'a pas été converti : la conversion seule prend 15 à 20 min, sans réentraîner.")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 

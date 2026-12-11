@@ -57,6 +57,8 @@ func runAll() {
     run("CloudTests.gardeFousFaits") { CloudTests().gardeFousFaits() }
     run("CloudTests.reglages") { try CloudTests().reglages() }
     run("CloudTests.consignes") { CloudTests().consignes() }
+    run("Bench.erreursGraves") { BenchTests().erreursGraves() }
+    run("Bench.choixDuBanc") { BenchTests().choixDuBanc() }
     run("Stream.coupureALaPause") { try StreamTests().coupureALaPause() }
     run("Stream.pasDeCoupureSansPauseLongue") { StreamTests().pasDeCoupureSansPauseLongue() }
     run("Stream.coupureForcee") { try StreamTests().coupureForcee() }

@@ -56,6 +56,10 @@ public struct TrainingSample: Codable, Identifiable, Equatable, Sendable {
     public var duree: Double
     /// Taux d'erreur du modèle utilisé lors de l'enregistrement
     public var wer: Double?
+    /// Réservé au banc d'essai : sert à mesurer, jamais à entraîner
+    public var banc: Bool?
+
+    public var isBench: Bool { banc == true }
 
     public init(id: UUID = UUID(), date: Date = Date(), source: String, rapportId: UUID? = nil, segment: Int? = nil,
                 texteEcrit: String, texteCible: String, texteEntendu: String, duree: Double, wer: Double?) {
@@ -72,12 +76,40 @@ public struct TrainingSample: Codable, Identifiable, Equatable, Sendable {
     }
 }
 
+/// Mesure d'un modèle sur le banc d'essai, avec la chaîne complète de
+/// l'application (nettoyage du son, amorce, post-traitement).
+public struct BenchResult: Codable, Identifiable, Equatable, Sendable {
+    public var id = UUID()
+    public var date = Date()
+    public var modele: String
+    public var reductionBruit: String
+    public var exemples: Int
+    /// Taux d'erreur sur les mots (texte final vs texte écrit validé)
+    public var wer: Double
+    public var graves: CriticalErrors.Report
+
+    public init(modele: String, reductionBruit: String, exemples: Int, wer: Double, graves: CriticalErrors.Report) {
+        self.modele = modele
+        self.reductionBruit = reductionBruit
+        self.exemples = exemples
+        self.wer = wer
+        self.graves = graves
+    }
+
+    /// Erreurs graves pour 100 mots critiques
+    public var graveRate: Double {
+        Double(graves.erreurs.count) / Double(max(1, graves.motsCritiques))
+    }
+}
+
 /// Stockage local des données d'entraînement :
 ///
 ///     entrainement/
 ///       corpus.json                 comptes rendus
 ///       echantillons/<id>.wav       audio 16 kHz mono
 ///       echantillons/<id>.json      métadonnées (TrainingSample)
+///       audio-nettoye/<réglage>/    audio nettoyé pour l'entraînement
+///       banc-essai.json             mesures sur le banc d'essai
 ///
 /// Le dossier est exclu des sauvegardes Time Machine (données de santé).
 public final class TrainingStore: @unchecked Sendable {
@@ -152,6 +184,56 @@ public final class TrainingStore: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         try? fm.removeItem(at: audioURL(id))
         try? fm.removeItem(at: metaURL(id))
+        for dir in (try? fm.contentsOfDirectory(at: cleanedRoot, includingPropertiesForKeys: nil)) ?? [] {
+            try? fm.removeItem(at: dir.appendingPathComponent("\(id.uuidString).wav"))
+        }
+    }
+
+    // MARK: Audio nettoyé (même son qu'en dictée)
+
+    /// entrainement/audio-nettoye/<réglage>/<id>.wav
+    public var cleanedRoot: URL { root.appendingPathComponent("audio-nettoye", isDirectory: true) }
+
+    public func cleanedDirectory(_ key: String) -> URL {
+        cleanedRoot.appendingPathComponent(key, isDirectory: true)
+    }
+
+    // MARK: Banc d'essai
+
+    /// Taille conseillée : un quart des exemples, entre 10 et 40.
+    public static func benchSize(for count: Int) -> Int {
+        min(40, max(10, Int((Double(count) * 0.25).rounded())))
+    }
+
+    /// Choix déterministe des exemples du banc : dictées et lectures mêlées,
+    /// tirées dans un ordre stable (empreinte de l'identifiant), avec un
+    /// texte écrit de référence.
+    public static func pickBench(_ samples: [TrainingSample], count: Int) -> [UUID] {
+        func key(_ id: UUID) -> UInt64 {   // FNV-1a
+            var h: UInt64 = 0xcbf2_9ce4_8422_2325
+            for b in id.uuidString.utf8 { h = (h ^ UInt64(b)) &* 0x100_0000_01b3 }
+            return h
+        }
+        return samples.filter { !$0.texteEcrit.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.duree <= 29.5 }
+            .sorted { key($0.id) < key($1.id) }
+            .prefix(count).map(\.id)
+    }
+
+    /// Résultats des mesures sur le banc d'essai (du plus ancien au plus récent).
+    private var benchResultsURL: URL { root.appendingPathComponent("banc-essai.json") }
+
+    public func loadBenchResults() -> [BenchResult] {
+        lock.lock(); defer { lock.unlock() }
+        guard let d = try? Data(contentsOf: benchResultsURL) else { return [] }
+        return (try? Self.decoder.decode([BenchResult].self, from: d)) ?? []
+    }
+
+    public func appendBenchResult(_ r: BenchResult) throws {
+        var all = loadBenchResults()
+        all.append(r)
+        if all.count > 50 { all.removeFirst(all.count - 50) }
+        lock.lock(); defer { lock.unlock() }
+        try Self.encoder.encode(all).write(to: benchResultsURL, options: .atomic)
     }
 
     public func deleteAllSamples() {

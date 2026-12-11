@@ -1,4 +1,5 @@
 import AppKit
+import RadWhisperCore
 import RadWhisperEngine
 
 /// Lance training/run.sh (Python : LoRA + conversion CoreML) et suit sa
@@ -43,6 +44,13 @@ final class TrainingRunner: ObservableObject {
 
     var isRunning: Bool { state == .running }
 
+    /// Un modèle entraîné attend sa conversion (échec précédent) : elle peut
+    /// être relancée sans réentraîner.
+    static var conversionPending: Bool {
+        let fusion = AppPaths.supportDirectory.appendingPathComponent("outils-entrainement/travail/fusion")
+        return FileManager.default.fileExists(atPath: fusion.appendingPathComponent("tokenizer.json").path)
+    }
+
     var overallProgress: Double {
         if state == .finished { return 1 }
         let done = Self.steps.prefix(stepIndex).reduce(0) { $0 + $1.weight }
@@ -52,7 +60,8 @@ final class TrainingRunner: ObservableObject {
 
     var stepTitle: String { Self.steps[stepIndex].title }
 
-    func start() {
+    /// - Parameter cleanedAudio: dossier de l'audio nettoyé comme en dictée.
+    func start(cleanedAudio: URL? = nil, resumeConversion: Bool = false) {
         guard !isRunning else { return }
         guard let dir = ModelCatalog.trainingScriptsDirectory else {
             state = .failed("Scripts d'entraînement introuvables dans l'application.")
@@ -62,6 +71,8 @@ final class TrainingRunner: ObservableObject {
         p.executableURL = URL(fileURLWithPath: "/bin/bash")
         p.arguments = [dir.appendingPathComponent("run.sh").path,
                        "--min-echantillons", "\(Self.minimumSamples)"]
+            + (cleanedAudio.map { ["--audio-nettoye", $0.path] } ?? [])
+            + (resumeConversion ? ["--conversion-seule"] : [])
         var env = ProcessInfo.processInfo.environment
         env["RADWHISPER_DIR"] = AppPaths.supportDirectory.path
         env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin"

@@ -191,8 +191,12 @@ Si votre micro est configuré en mode « clavier » (ses boutons envoient des to
 3. **Dictée et correction** : dictez librement, corrigez le texte, validez. L'exemple est enregistré et les corrections récurrentes sont proposées pour `lexique.json` (effet immédiat).
 4. **Entraînement** (≥ 30 exemples ; 30 à 60 min d'audio conseillées) : bouton **Entraîner**. Durée : 20 min à 1 h sur un M3, sur secteur de préférence.
    - Fine-tuning LoRA de `openai/whisper-large-v3-turbo` sur le GPU du Mac (PyTorch MPS).
-   - Mesure du taux d'erreur avant/après sur ~10 % d'exemples mis de côté.
-   - Conversion CoreML (whisperkittools) puis installation dans `models/perso-AAAAMMJJ-HHMM/`.
+   - Le modèle apprend sur le **même son qu'en dictée** : chaque exemple est nettoyé avec votre réglage de réduction du bruit (copie en cache dans `entrainement/audio-nettoye/`, l'original brut est conservé).
+   - Mesure avant/après sur le **banc d'essai** (à défaut, sur ~10 % d'exemples tirés au hasard) : taux de mots erronés et **erreurs graves**.
+   - Le modèle n'est installé que s'il fait moins d'erreurs **et pas plus d'erreurs graves** que le modèle actuel.
+   - Conversion CoreML (whisperkittools) puis installation dans `models/perso-AAAAMMJJ-HHMM/`. Si la conversion échoue, **Relancer la conversion** la reprend sans réentraîner.
+5. **Banc d'essai** (onglet Données) : **Créer le banc d'essai** réserve un quart des exemples (10 à 40), qui ne servent plus qu'à mesurer ; la colonne « Banc » permet d'en ajouter ou d'en retirer. **Mesurer le modèle actuel** retranscrit ces exemples avec la vraie chaîne de dictée (réduction du bruit, vocabulaire, post-traitement) et garde l'historique des mesures : changez de modèle (onglet Entraînement) puis mesurez à nouveau pour comparer.
+   - **Erreurs graves** : côté (droit/gauche, bilatéral), chiffres et mesures, négations (« pas de », « sans », « absence »), termes de `lexique.json`, quand ils sont remplacés, omis ou ajoutés à tort. La liste détaillée est affichée sous la mesure.
    - Le modèle n'est installé **que s'il fait mieux** que le modèle actuel.
 5. **Choix du modèle** : bouton « Utiliser ce modèle » ou **menu ▸ Modèle de reconnaissance**. Retour au modèle de base à tout moment. Si un modèle personnalisé ne se charge pas, RadWhisper revient seul au modèle de base.
 

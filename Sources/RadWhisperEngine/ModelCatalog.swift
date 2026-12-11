@@ -1,4 +1,5 @@
 import Foundation
+import RadWhisperCore
 
 /// Rapport écrit par l'entraînement (models/<nom>/rapport.json).
 public struct TrainingReport: Codable, Sendable, Equatable {
@@ -21,9 +22,20 @@ public struct TrainingReport: Codable, Sendable, Equatable {
     public var dureeMin: Double?
     public var message: String?
     public var exemples: [Example]?
+    /// Contrôle sur le banc d'essai (et non sur un tirage au hasard)
+    public var bancEssai: Bool?
+    /// Exemples entraînés sur l'audio nettoyé comme en dictée
+    public var audioNettoye: Int?
+    public var gravesAvant: Int?
+    public var gravesApres: Int?
+    public var motsCritiques: Int?
+    public var erreursGraves: [CriticalErrors.Erreur]?
 
     enum CodingKeys: String, CodingKey {
         case nom, base, date, passes, ameliore, installe, message, exemples
+        case bancEssai = "banc_essai", audioNettoye = "audio_nettoye"
+        case gravesAvant = "graves_avant", gravesApres = "graves_apres"
+        case motsCritiques = "mots_critiques", erreursGraves = "erreurs_graves"
         case echantillonsEntrainement = "echantillons_entrainement"
         case echantillonsControle = "echantillons_controle"
         case minutesAudio = "minutes_audio"
@@ -34,8 +46,11 @@ public struct TrainingReport: Codable, Sendable, Equatable {
 
     /// « 12,4 % → 7,9 % d'erreurs »
     public var summary: String {
-        String(format: "%.1f %% → %.1f %% de mots erronés", werAvant * 100, werApres * 100)
+        if werAvant == 0 && werApres == 0 { return "mesure : voir le banc d'essai" }
+        var t = String(format: "%.1f %% → %.1f %% de mots erronés", werAvant * 100, werApres * 100)
             .replacingOccurrences(of: ".", with: ",")
+        if let a = gravesAvant, let b = gravesApres { t += " · erreurs graves \(a) → \(b)" }
+        return t
     }
 }
 

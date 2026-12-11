@@ -52,6 +52,7 @@ final class WorkshopModel: ObservableObject {
     func reload() {
         corpus = store.loadCorpus().sorted { $0.dateAjout > $1.dateAjout }
         samples = store.samples()
+        benchResults = store.loadBenchResults()
         if selectedReportID == nil { selectedReportID = corpus.first?.id }
     }
 
@@ -531,10 +532,15 @@ final class WorkshopModel: ObservableObject {
     func startTraining() {
         let alert = NSAlert()
         alert.messageText = "Entraîner un modèle personnalisé ?"
+        let bench = benchSamples.count
         alert.informativeText = """
-            \(samples.count) exemples, \(Int(stats.seconds / 60)) min d'audio. Durée : 20 min à 1 h \
-            (davantage la première fois, le temps d'installer les outils). Le Mac reste utilisable ; \
-            branchez-le sur secteur.
+            \(samples.count) exemples, \(Int(stats.seconds / 60)) min d'audio\(bench >= 5
+                ? " (dont \(bench) réservés au banc d'essai pour la mesure)"
+                : " — conseil : créez d'abord le banc d'essai (onglet Données) pour une mesure fiable"). \
+            Durée : 20 min à 1 h (davantage la première fois, le temps d'installer les outils). \
+            Le Mac reste utilisable ; branchez-le sur secteur.
+
+            Le modèle apprend sur le même son qu'en dictée (réduction du bruit : \(controller.noiseReduction.label)).
 
             Vos enregistrements ne quittent pas ce Mac : seuls les logiciels Python et le modèle \
             Whisper public sont téléchargés.
@@ -542,8 +548,160 @@ final class WorkshopModel: ObservableObject {
         alert.addButton(withTitle: "Entraîner")
         alert.addButton(withTitle: "Annuler")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        training.start()
+        Task {
+            let dir = await prepareCleanedAudio(samples)
+            training.start(cleanedAudio: dir)
+        }
     }
+
+    // MARK: - Audio nettoyé (même son qu'en dictée)
+
+    @Published private(set) var preparingAudio = false
+    @Published private(set) var preparingProgress: Double = 0
+
+    private var cleanupOptions: AudioCleanup.Options {
+        controller.audioSettings.cleanupOptions(strength: controller.noiseReduction.rawValue)
+    }
+
+    /// Nom du dossier d'un réglage de nettoyage (« doux-ph-norm »…).
+    static func cleanupKey(_ o: AudioCleanup.Options) -> String {
+        "\(o.noiseReduction.rawValue)\(o.highPass ? "-ph" : "")\(o.normalize ? "-norm" : "")"
+    }
+
+    /// Nettoie (une seule fois, mis en cache) l'audio des exemples avec le
+    /// réglage actuel de l'application. nil : aucun nettoyage à appliquer.
+    func prepareCleanedAudio(_ list: [TrainingSample]) async -> URL? {
+        var o = cleanupOptions
+        if o.noiseReduction == .deepfilter && !DeepFilter.isAvailable { o.noiseReduction = .doux }
+        guard o.noiseReduction != .aucun || o.highPass || o.normalize else { return nil }
+        let dir = store.cleanedDirectory(Self.cleanupKey(o))
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let todo = list.filter { !FileManager.default.fileExists(atPath: dir.appendingPathComponent("\($0.id.uuidString).wav").path) }
+        guard !todo.isEmpty else { return dir }
+        preparingAudio = true
+        preparingProgress = 0
+        defer { preparingAudio = false }
+        let store = self.store
+        let options = o
+        let df: DeepFilter? = o.noiseReduction == .deepfilter
+            ? await Task.detached(priority: .userInitiated) { DeepFilter() }.value : nil
+        for (i, sample) in todo.enumerated() {
+            message = "Préparation du son comme en dictée : \(i + 1)/\(todo.count)"
+            await Task.detached(priority: .userInitiated) {
+                guard let d = try? Data(contentsOf: store.audioURL(sample.id)), let raw = WAVFile.decode(d) else { return }
+                let out = Self.clean(raw, options: options, deepFilter: df)
+                try? WAVFile.encode(out).write(to: dir.appendingPathComponent("\(sample.id.uuidString).wav"), options: .atomic)
+            }.value
+            preparingProgress = Double(i + 1) / Double(todo.count)
+        }
+        message = nil
+        return dir
+    }
+
+    nonisolated static func clean(_ raw: [Float], options: AudioCleanup.Options, deepFilter: DeepFilter?) -> [Float] {
+        var o = options
+        if o.noiseReduction == .deepfilter {
+            if let df = deepFilter {
+                o.noiseReduction = .aucun
+                return AudioCleanup.process(df.process(raw), options: o)
+            }
+            o.noiseReduction = .doux
+        }
+        return AudioCleanup.process(raw, options: o)
+    }
+
+    // MARK: - Banc d'essai
+
+    var benchSamples: [TrainingSample] { samples.filter(\.isBench) }
+
+    @Published private(set) var benchResults: [BenchResult] = []
+    @Published private(set) var benchRunning = false
+    @Published private(set) var benchProgress: Double = 0
+    @Published private(set) var benchStatus = ""
+    private var benchTask: Task<Void, Never>?
+
+    func loadBenchResults() { benchResults = store.loadBenchResults() }
+
+    /// Réserve un quart des exemples (10 à 40) au banc d'essai.
+    func createBench() {
+        let n = TrainingStore.benchSize(for: samples.count)
+        let ids = Set(TrainingStore.pickBench(samples, count: n))
+        guard ids.count >= 5 else {
+            message = "Il faut au moins 5 exemples avec un texte validé pour créer le banc d'essai."
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = "Réserver \(ids.count) exemples au banc d'essai ?"
+        alert.informativeText = """
+            Ces exemples ne serviront plus à entraîner : ils mesureront chaque modèle sur les mêmes \
+            phrases, d'un entraînement à l'autre. Il en reste \(samples.count - ids.count) pour \
+            l'entraînement. Vous pourrez retirer ou ajouter un exemple dans la liste (colonne « Banc »).
+            """
+        alert.addButton(withTitle: "Réserver")
+        alert.addButton(withTitle: "Annuler")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        for i in samples.indices where ids.contains(samples[i].id) {
+            samples[i].banc = true
+            try? store.update(samples[i])
+        }
+    }
+
+    func setBench(_ sample: TrainingSample, _ on: Bool) {
+        guard let i = samples.firstIndex(where: { $0.id == sample.id }) else { return }
+        samples[i].banc = on ? true : nil
+        try? store.update(samples[i])
+    }
+
+    /// Mesure le modèle actuel sur le banc d'essai, avec la chaîne complète
+    /// de l'application (nettoyage, amorce, post-traitement).
+    func measureBench() {
+        guard !benchRunning else { return }
+        let bench = benchSamples
+        guard bench.count >= 5 else {
+            message = "Créez d'abord le banc d'essai (au moins 5 exemples)."
+            return
+        }
+        guard controller.beginExclusive() else {
+            message = "Le moteur est occupé (dictée en cours ou modèle en chargement)."
+            return
+        }
+        benchRunning = true
+        benchProgress = 0
+        benchStatus = "Préparation du son…"
+        let store = self.store
+        let lexicon = CriticalErrors.lexiconWords(controller.config.lexicon.terms)
+        let modelName = controller.activeModel
+        let mode = controller.noiseReduction
+        benchTask = Task {
+            defer {
+                controller.endExclusive()
+                benchRunning = false
+            }
+            let dir = await prepareCleanedAudio(bench)
+            var errors = 0.0
+            var graves = CriticalErrors.Report()
+            var n = 0
+            for (i, sample) in bench.enumerated() {
+                if Task.isCancelled { benchStatus = "Mesure arrêtée"; return }
+                benchStatus = "\(i + 1)/\(bench.count)"
+                let url = dir?.appendingPathComponent("\(sample.id.uuidString).wav") ?? store.audioURL(sample.id)
+                guard let d = try? Data(contentsOf: url), let audio = WAVFile.decode(d) else { continue }
+                let text = (try? await controller.transcribeForComparison(audio)) ?? ""
+                errors += TextMetrics.wordErrorRate(reference: sample.texteEcrit, hypothesis: text)
+                graves.add(CriticalErrors.analyze(reference: sample.texteEcrit, hypothesis: text, lexicon: lexicon))
+                n += 1
+                benchProgress = Double(i + 1) / Double(bench.count)
+            }
+            guard n > 0 else { benchStatus = "Audio du banc illisible"; return }
+            let r = BenchResult(modele: modelName, reductionBruit: mode.rawValue, exemples: n,
+                                wer: errors / Double(n), graves: graves)
+            try? store.appendBenchResult(r)
+            benchResults = store.loadBenchResults()
+            benchStatus = "\(n) exemples mesurés"
+        }
+    }
+
+    func cancelBench() { benchTask?.cancel() }
 
     func useModel(_ name: String?) {
         controller.selectModel(name)

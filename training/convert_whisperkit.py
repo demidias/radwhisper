@@ -39,6 +39,31 @@ def compile_mlpackage(mlpackage_path: str, output_dir: str, final_name: str) -> 
     return target
 
 
+def recover(out: str, folder: str, model: str) -> bool:
+    """Modèle compilé ailleurs ou laissé en .mlpackage : le ranger / le compiler."""
+    found_c, found_p = [], []
+    for root, dirs, _ in os.walk(out):
+        for d in dirs:
+            if d.startswith(model) and "ContextPrefill" not in d:
+                if d.endswith(".mlmodelc"):
+                    found_c.append(os.path.join(root, d))
+                elif d.endswith(".mlpackage"):
+                    found_p.append(os.path.join(root, d))
+    target = os.path.join(folder, f"{model}.mlmodelc")
+    if found_c:
+        print(f"[conversion] {model} trouvé dans {found_c[0]}", flush=True)
+        shutil.move(found_c[0], target)
+        return True
+    if found_p:
+        print(f"[conversion] {model} non compilé : compilation de {found_p[0]}", flush=True)
+        try:
+            compile_mlpackage(found_p[0], folder, model)
+            return os.path.exists(target)
+        except Exception as e:  # noqa: BLE001
+            print(f"[conversion] compilation impossible : {e}", flush=True)
+    return False
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--hf", required=True)
@@ -61,10 +86,23 @@ def main() -> None:
     generate_model.cli()
 
     folder = os.path.join(out, name)
+    os.makedirs(folder, exist_ok=True)
     missing = [m for m in ("AudioEncoder", "TextDecoder", "MelSpectrogram")
                if not os.path.exists(os.path.join(folder, f"{m}.mlmodelc"))]
+    for m in list(missing):
+        if recover(out, folder, m):
+            missing.remove(m)
     if missing:
         print(f"[conversion] ÉCHEC, modèles manquants : {', '.join(missing)}", flush=True)
+        print("[conversion] contenu du dossier de sortie :", flush=True)
+        for root, dirs, files in os.walk(out):
+            depth = root[len(out):].count(os.sep)
+            if depth > 3:
+                continue
+            for d in dirs:
+                print(f"  {os.path.relpath(os.path.join(root, d), out)}/", flush=True)
+            for f in files[:20]:
+                print(f"  {os.path.relpath(os.path.join(root, f), out)}", flush=True)
         sys.exit(1)
     print(f"[conversion] OK {folder}", flush=True)
 

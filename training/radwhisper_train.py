@@ -85,12 +85,30 @@ def load_samples(data_dir: Path) -> list[dict]:
         if not wav.exists() or not text or duration > 29.5:
             continue
         out.append({"id": str(meta.get("id") or meta_path.stem), "wav": wav, "text": text,
-                    "duree": duration, "source": meta.get("source", "")})
+                    "duree": duration, "source": meta.get("source", ""), "banc": bool(meta.get("banc"))})
     return out
 
 
+def use_cleaned_audio(samples: list[dict], cleaned_dir: Path | None) -> int:
+    """Remplace l'audio brut par sa version nettoyée par l'application
+    (même son qu'en dictée), quand elle existe. Renvoie leur nombre."""
+    if not cleaned_dir:
+        return 0
+    n = 0
+    for s in samples:
+        c = cleaned_dir / s["wav"].name
+        if c.exists():
+            s["wav"] = c
+            n += 1
+    return n
+
+
 def split(samples: list[dict], eval_fraction: float) -> tuple[list[dict], list[dict]]:
-    """Partage déterministe : ~10 % des exemples servent uniquement à mesurer."""
+    """Banc d'essai (exemples réservés dans l'atelier) s'il compte au moins
+    5 exemples ; sinon partage déterministe : ~10 % servent à mesurer."""
+    bench = [s for s in samples if s["banc"]]
+    if len(bench) >= 5:
+        return [s for s in samples if not s["banc"]], bench
     ranked = sorted(samples, key=lambda s: hashlib.sha1(s["id"].encode()).hexdigest())
     n_eval = min(60, max(2, round(len(samples) * eval_fraction)))
     eval_ids = {s["id"] for s in ranked[:n_eval]}
@@ -148,6 +166,78 @@ def wer(refs: list[str], hyps: list[str], content_only: bool) -> float:
     return errors / max(1, total)
 
 
+# ───────────────────────── Erreurs graves ─────────────────────────
+# Même définition que l'application (CriticalErrors) : côté, chiffres,
+# négations et termes du lexique remplacés, omis ou ajoutés à tort.
+
+SIDES = {"droit", "droite", "droits", "droites", "gauche", "gauches", "bilatéral", "bilatérale",
+         "bilatéraux", "bilatérales", "homolatéral", "homolatérale", "controlatéral", "controlatérale"}
+NEGATIONS = {"pas", "sans", "absence", "aucun", "aucune", "ni", "non", "négatif", "négative",
+             "négatifs", "négatives"}
+NUMBER_WORDS = {"deux", "trois", "quatre", "cinq", "six", "sept", "huit", "neuf", "dix", "onze", "douze",
+                "treize", "quatorze", "quinze", "seize", "vingt", "trente", "quarante", "cinquante",
+                "soixante", "cent", "mille"}
+
+
+def load_lexicon_words(support: Path) -> set[str]:
+    try:
+        raw = (support / "lexique.json").read_text("utf-8")
+        d = json.loads("\n".join(l for l in raw.splitlines() if not l.strip().startswith("//")))
+    except (OSError, ValueError):
+        return set()
+    terms = list(d.get("vocabulaire") or []) + list((d.get("remplacements") or {}).values())
+    return {w for t in terms for w in normalize(str(t)).split() if len(w) >= 4}
+
+
+def category(w: str, lexicon: set[str]) -> str | None:
+    if w in SIDES:
+        return "cote"
+    if w in NEGATIONS:
+        return "negation"
+    if any(c.isdigit() for c in w) or w in NUMBER_WORDS:
+        return "chiffre"
+    if w in lexicon:
+        return "lexique"
+    return None
+
+
+def align(a: list[str], b: list[str]) -> list[tuple[str | None, str | None]]:
+    n, m = len(a), len(b)
+    d = [[0] * (m + 1) for _ in range(n + 1)]
+    for i in range(n + 1):
+        d[i][0] = i
+    for j in range(m + 1):
+        d[0][j] = j
+    for i in range(1, n + 1):
+        for j in range(1, m + 1):
+            d[i][j] = min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] != b[j - 1]))
+    out = []
+    i, j = n, m
+    while i > 0 or j > 0:
+        if i > 0 and j > 0 and d[i][j] == d[i - 1][j - 1] + (a[i - 1] != b[j - 1]):
+            out.append((a[i - 1], b[j - 1])); i -= 1; j -= 1
+        elif i > 0 and d[i][j] == d[i - 1][j] + 1:
+            out.append((a[i - 1], None)); i -= 1
+        else:
+            out.append((None, b[j - 1])); j -= 1
+    return out[::-1]
+
+
+def critical_errors(refs: list[str], hyps: list[str], lexicon: set[str]) -> dict:
+    """{"mots_critiques": n, "erreurs": [{"categorie", "attendu", "obtenu"}…]}"""
+    total, errors = 0, []
+    for r, h in zip(refs, hyps):
+        rw, hw = words(r, True), words(h, True)
+        total += sum(1 for w in rw if category(w, lexicon))
+        for x, y in align(rw, hw):
+            if x == y:
+                continue
+            c = (category(x, lexicon) if x else None) or (category(y, lexicon) if y else None)
+            if c:
+                errors.append({"categorie": c, "attendu": x or "", "obtenu": y or ""})
+    return {"mots_critiques": total, "erreurs": errors}
+
+
 # ───────────────────────── Principal ─────────────────────────
 
 def main() -> None:
@@ -165,6 +255,10 @@ def main() -> None:
                    help="installer même si la mesure ne montre pas d'amélioration")
     p.add_argument("--sans-conversion", action="store_true", help="s'arrêter après l'évaluation")
     p.add_argument("--max-steps", type=int, default=0, help="limite d'étapes (tests)")
+    p.add_argument("--conversion-seule", action="store_true",
+                   help="relancer la conversion du dernier modèle entraîné (après un échec)")
+    p.add_argument("--audio-nettoye", default=None,
+                   help="dossier de l'audio nettoyé par l'application (<id>.wav), utilisé à la place du brut")
     a = p.parse_args()
 
     global CHILD
@@ -178,16 +272,24 @@ def main() -> None:
     work = support / "outils-entrainement" / "travail"
     name = a.nom or "perso-" + dt.datetime.now().strftime("%Y%m%d-%H%M")
 
+    if a.conversion_seule:
+        resume_conversion(work, models_dir)
+        return
+
     # 1. Préparation ------------------------------------------------------
     emit("preparation", 0, "Lecture des échantillons…")
     samples = load_samples(data_dir)
     if len(samples) < a.min_echantillons:
         fail(f"{len(samples)} échantillons utilisables : il en faut au moins {a.min_echantillons}. "
              "Continuez la lecture ou la dictée dans l'atelier.")
+    n_clean = use_cleaned_audio(samples, Path(a.audio_nettoye) if a.audio_nettoye else None)
     train_set, eval_set = split(samples, a.eval_fraction)
+    on_bench = bool(eval_set) and all(s["banc"] for s in eval_set)
     total_audio = sum(s["duree"] for s in samples)
-    emit("preparation", 1, f"{len(train_set)} échantillons d'entraînement, {len(eval_set)} de contrôle "
-         f"({total_audio / 60:.0f} min d'audio)")
+    emit("preparation", 1, f"{len(train_set)} échantillons d'entraînement, {len(eval_set)} de contrôle"
+         f"{' (banc d’essai)' if on_bench else ''} ({total_audio / 60:.0f} min d'audio"
+         f"{f', {n_clean} nettoyés comme en dictée' if n_clean else ''})")
+    lexicon_words = load_lexicon_words(support)
 
     import numpy as np
     import torch
@@ -276,7 +378,9 @@ def main() -> None:
     base_hyps = transcribe(eval_set, "evaluation_initiale", 0, 1, adapter=False)
     base_wer = wer(refs, base_hyps, content_only=True)
     base_wer_raw = wer(refs, base_hyps, content_only=False)
-    emit("evaluation_initiale", 1, f"Erreurs du modèle actuel : {base_wer * 100:.1f} % des mots",
+    base_crit = critical_errors(refs, base_hyps, lexicon_words)
+    emit("evaluation_initiale", 1, f"Erreurs du modèle actuel : {base_wer * 100:.1f} % des mots, "
+         f"{len(base_crit['erreurs'])} grave(s) sur {base_crit['mots_critiques']} mots critiques",
          wer=base_wer)
 
     # 4. Entraînement -----------------------------------------------------
@@ -326,10 +430,15 @@ def main() -> None:
     new_hyps = transcribe(eval_set, "evaluation_finale", 0, 1, adapter=True)
     new_wer = wer(refs, new_hyps, content_only=True)
     new_wer_raw = wer(refs, new_hyps, content_only=False)
-    emit("evaluation_finale", 1, f"Erreurs du modèle personnalisé : {new_wer * 100:.1f} % des mots",
+    new_crit = critical_errors(refs, new_hyps, lexicon_words)
+    emit("evaluation_finale", 1, f"Erreurs du modèle personnalisé : {new_wer * 100:.1f} % des mots, "
+         f"{len(new_crit['erreurs'])} grave(s) sur {new_crit['mots_critiques']} mots critiques",
          wer=new_wer)
 
-    improved = new_wer < base_wer or (new_wer == base_wer and new_wer_raw < base_wer_raw)
+    # Meilleur sur l'ensemble des mots, sans plus d'erreurs graves
+    fewer_or_equal_grave = len(new_crit["erreurs"]) <= len(base_crit["erreurs"])
+    improved = fewer_or_equal_grave and (
+        new_wer < base_wer or (new_wer == base_wer and new_wer_raw < base_wer_raw))
     examples = [{"attendu": r, "avant": b, "apres": n}
                 for r, b, n in zip(refs, base_hyps, new_hyps) if b != n][:8]
     result = {
@@ -339,12 +448,18 @@ def main() -> None:
         "wer_avant": round(base_wer, 4), "wer_apres": round(new_wer, 4),
         "wer_brut_avant": round(base_wer_raw, 4), "wer_brut_apres": round(new_wer_raw, 4),
         "ameliore": improved, "installe": False, "exemples": examples,
+        "banc_essai": on_bench, "audio_nettoye": n_clean,
+        "graves_avant": len(base_crit["erreurs"]), "graves_apres": len(new_crit["erreurs"]),
+        "mots_critiques": base_crit["mots_critiques"],
+        "erreurs_graves": new_crit["erreurs"][:12],
     }
 
     if a.sans_conversion or not (improved or a.installer_toujours):
         result["duree_min"] = round((time.time() - t_start) / 60, 1)
         if not improved:
-            result["message"] = "Le modèle personnalisé n'est pas meilleur : il n'a pas été installé."
+            result["message"] = ("Le modèle personnalisé fait plus d'erreurs graves : il n'a pas été installé."
+                                 if not fewer_or_equal_grave and new_wer < base_wer else
+                                 "Le modèle personnalisé n'est pas meilleur : il n'a pas été installé.")
         emit("termine", 1, result.get("message", "Terminé"), resultat=result)
         return
 
@@ -368,6 +483,14 @@ def main() -> None:
     del model
     emit("fusion", 1, "Poids fusionnés")
 
+    # Si la conversion échoue, elle pourra être relancée seule (--conversion-seule)
+    (work / "en-attente.json").write_text(
+        json.dumps({"nom": name, "resultat": result, "debut": t_start}, ensure_ascii=False), "utf-8")
+    convert_and_install(hf_dir, work, models_dir, name, result, t_start)
+
+
+def convert_and_install(hf_dir: Path, work: Path, models_dir: Path, name: str, result: dict, t_start: float) -> None:
+    global CHILD
     # 7. Conversion CoreML ------------------------------------------------
     emit("conversion", 0, "Conversion pour la puce Apple (CoreML)…")
     coreml_dir = work / "coreml"
@@ -410,7 +533,29 @@ def main() -> None:
     (models_dir / f"{name}.chemin").write_text(str(dest), "utf-8")
     shutil.rmtree(hf_dir, ignore_errors=True)
     shutil.rmtree(coreml_dir, ignore_errors=True)
+    (work / "en-attente.json").unlink(missing_ok=True)
     emit("termine", 1, f"Modèle « {name} » installé", resultat=result)
+
+
+
+
+def resume_conversion(work: Path, models_dir: Path) -> None:
+    """Relance la conversion d'un modèle déjà entraîné et fusionné."""
+    hf_dir = work / "fusion"
+    if not list(hf_dir.glob("*.safetensors")) or not (hf_dir / "tokenizer.json").exists():
+        fail("Les poids du modèle entraîné sont introuvables : relancez l'entraînement.")
+    try:
+        pending = json.loads((work / "en-attente.json").read_text("utf-8"))
+    except (OSError, ValueError):
+        # Entraînement fait par une version précédente : mesures non conservées
+        name = "perso-" + dt.datetime.fromtimestamp((hf_dir / "tokenizer.json").stat().st_mtime).strftime("%Y%m%d-%H%M")
+        pending = {"nom": name, "resultat": {
+            "nom": name, "date": dt.datetime.now().isoformat(timespec="seconds"),
+            "wer_avant": 0, "wer_apres": 0, "ameliore": True, "installe": False,
+            "message": "Conversion relancée : mesurez ce modèle sur le banc d'essai (onglet Données)."}}
+    for step in ("preparation", "modele", "evaluation_initiale", "entrainement", "evaluation_finale", "fusion"):
+        emit(step, 1)
+    convert_and_install(hf_dir, work, models_dir, pending["nom"], pending["resultat"], time.time())
 
 
 if __name__ == "__main__":
