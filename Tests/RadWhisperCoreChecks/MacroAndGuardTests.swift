@@ -21,6 +21,7 @@ struct MacroTests {
         "insérer le modèle échographie abdominale normale",
         "Modèle, écho abdominale normale !",
         "insère la macro echo abdo normal",
+        "Insérez modèle éco-abdominal normal.",
     ]
     func declenchement(phrase: String) {
         guard case .macro(let m)? = lib.match(phrase) else {
@@ -142,7 +143,7 @@ struct SettingsTests {
     }
 
     func erreurLisible() {
-        expectThrows(AppSettings.LoadError.self) { try AppSettings.load(jsonc: "{ oups") }
+        expectThrows(AppSettings.LoadError.self) { _ = try AppSettings.load(jsonc: "{ oups") }
     }
 
     func historique() {

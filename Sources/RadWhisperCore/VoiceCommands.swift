@@ -121,6 +121,18 @@ public enum VoiceCommands {
         return false
     }
 
+    /// Whisper transcrit souvent « deux points » par « 2. » ou « 2 points ».
+    /// Après un en-tête de compte rendu (« Indication 2. »), c'est un deux-points.
+    static let headerColonRx = Rx(
+        "(?<![\\w])(indications?|techniques?|r[ée]sultats?|conclusions?|comparaisons?|ant[ée]c[ée]dents|motif|"
+            + "examen|objet|protocole|synth[èe]se|clinique|renseignements\\s+cliniques|histoire|contexte)"
+            + "\\s*,?\\s+(?:2|deux)\\s*(?:\\.|points?\\b)",
+        caseInsensitive: true)
+
+    public static func fixHeaderColon(_ text: String) -> String {
+        headerColonRx.replace(text, "$1 \(Token.colon.rawValue) ")
+    }
+
     /// Remplace les commandes vocales par des jetons.
     public static func apply(_ text: String, pointAlone: Bool = true) -> String {
         commandRx.replace(text) { m, ns in

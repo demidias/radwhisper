@@ -34,6 +34,7 @@ public struct TextPipeline: Sendable {
         var t = Self.whitespaceRx.replace(raw, " ").trimmingCharacters(in: .whitespaces)
         t = Self.removeHallucinations(t)
         if p.supprimerHesitations { t = VoiceCommands.removeHesitations(t) }
+        if p.commandesVocales { t = VoiceCommands.fixHeaderColon(t) }
 
         let strip: Bool
         switch p.ponctuationWhisper {

@@ -100,6 +100,22 @@ struct CleanupTests {
 
 // Suite : Lexique
 struct LexiconTests {
+    func regexStylePythonEtChiffresProteges() {
+        let lex = Lexicon(vocabulary: [], replacements: [:], regex: [
+            .init(motif: "\\b(\\d+)\\s*(?:millimètres|mm)\\b", remplacement: "\\1 mm"),
+            .init(motif: "\\d+", remplacement: "X"),  // règle dangereuse : ignorée
+        ])
+        expect(lex.apply("Nodule de 12 millimètres") == "Nodule de 12 mm")
+        expect(pipeline.process("Nodule du rein droit de 12 mm.", settings: settings()) == "Nodule du rein droit de 12 mm.")
+    }
+
+    func enteteDeuxPointsMalTranscrit() {
+        expect(pipeline.process("Indication 2. Contrôle d'un nodule hépatique.", settings: settings())
+               == "Indication\(NB): Contrôle d'un nodule hépatique.")
+        expect(pipeline.process("Lésion de type 2. Contrôle à 6 mois.", settings: settings())
+               == "Lésion de type 2. Contrôle à 6 mois.")
+    }
+
     func remplacements() {
         expect(pipeline.process("classé bi-rads 3, lésion hypo échogène de 7 millimètres", settings: settings())
                 == "Classé BI-RADS 3, lésion hypoéchogène de 7 mm")

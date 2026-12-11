@@ -1,4 +1,4 @@
-# alias: écho abdo normale, échographie abdominale, écho abdominale
+# alias: écho abdo normale, écho abdominale normale, échographie abdominale, écho abdominale
 ÉCHOGRAPHIE ABDOMINALE
 
 Indication : [indication]

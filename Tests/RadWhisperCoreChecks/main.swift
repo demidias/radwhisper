@@ -66,6 +66,8 @@ func runAll() {
     run("CleanupTests.hesitations") { CleanupTests().hesitations() }
     run("CleanupTests.millimetresNeSontPasDesHesitations") { CleanupTests().millimetresNeSontPasDesHesitations() }
     run("CleanupTests.hallucinations") { CleanupTests().hallucinations() }
+    run("LexiconTests.regexStylePythonEtChiffresProteges") { LexiconTests().regexStylePythonEtChiffresProteges() }
+    run("LexiconTests.enteteDeuxPointsMalTranscrit") { LexiconTests().enteteDeuxPointsMalTranscrit() }
     run("LexiconTests.remplacements") { LexiconTests().remplacements() }
     run("LexiconTests.casseDesAcronymes") { LexiconTests().casseDesAcronymes() }
     run("LexiconTests.promptWhisper") { LexiconTests().promptWhisper() }

@@ -45,7 +45,9 @@ public struct Lexicon: Sendable {
             rules.append((Rx(pattern, caseInsensitive: true), NSRegularExpression.escapedTemplate(for: to)))
         }
         for r in regex {
-            if let rx = Rx(validating: r.motif) { rules.append((rx, r.remplacement)) }
+            // Accepte aussi la syntaxe Python « \\1 » (ICU attend « $1 »)
+            let template = Rx("\\\\(\\d)").replace(r.remplacement, "\\$$1")
+            if let rx = Rx(validating: r.motif) { rules.append((rx, template)) }
         }
         self.rules = rules
 
@@ -63,8 +65,26 @@ public struct Lexicon: Sendable {
         self.init(vocabulary: f.vocabulaire ?? [], replacements: f.remplacements ?? [:], regex: f.regex ?? [])
     }
 
+    /// Applique les règles. Sécurité : une règle qui ferait disparaître ou
+    /// modifierait un nombre présent dans le texte est ignorée.
     public func apply(_ text: String) -> String {
-        rules.reduce(text) { $1.0.replace($0, $1.1) }
+        rules.reduce(text) { current, rule in
+            let next = rule.0.replace(current, rule.1)
+            return Self.keepsNumbers(from: current, in: next) ? next : current
+        }
+    }
+
+    static let numberRx = Rx("\\d+(?:[.,]\\d+)?")
+
+    static func keepsNumbers(from a: String, in b: String) -> Bool {
+        func nums(_ s: String) -> [String: Int] {
+            let ns = s as NSString
+            var c: [String: Int] = [:]
+            for m in numberRx.matches(s) { c[ns.substring(with: m.range).replacingOccurrences(of: ",", with: "."), default: 0] += 1 }
+            return c
+        }
+        let na = nums(a), nb = nums(b)
+        return na.allSatisfy { (nb[$0.key] ?? 0) >= $0.value }
     }
 
     /// Amorce pour Whisper : quelques termes du domaine, séparés par des virgules.

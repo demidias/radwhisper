@@ -64,12 +64,46 @@ public struct MacroLibrary: Sendable {
         var best: (Macro, Double)?
         for macro in macros {
             for candidate in [macro.name] + macro.aliases {
-                let score = Self.similarity(query, candidate.normalizedForMatching)
+                let score = Self.score(query, candidate.normalizedForMatching)
                 if score > (best?.1 ?? 0) { best = (macro, score) }
             }
         }
         if let (macro, score) = best, score >= threshold { return .macro(macro) }
         return .notFound(query: query)
+    }
+
+    /// Meilleur score entre comparaison globale et comparaison mot à mot.
+    static func score(_ query: String, _ candidate: String) -> Double {
+        max(similarity(query, candidate), wordSimilarity(query, candidate))
+    }
+
+    /// Mot à mot, tolérant aux abréviations (« abdo » = « abdominale ») et aux
+    /// accords (« normal » = « normale »). Chaque mot du candidat est apparié au
+    /// mot le plus proche de la requête ; les mots en trop pénalisent le score.
+    static func wordSimilarity(_ query: String, _ candidate: String) -> Double {
+        func stem(_ w: Substring) -> String {
+            var s = String(w)
+            for suffix in ["es", "s", "e"] where s.count > 4 && s.hasSuffix(suffix) {
+                s.removeLast(suffix.count)
+                break
+            }
+            return s
+        }
+        let q = query.split(separator: " ").map(stem)
+        let c = candidate.split(separator: " ").map(stem)
+        guard !q.isEmpty, !c.isEmpty else { return 0 }
+        var total = 0.0
+        for cw in c {
+            var best = 0.0
+            for qw in q {
+                var sim = similarity(qw, cw)
+                let (short, long) = qw.count <= cw.count ? (qw, cw) : (cw, qw)
+                if short.count >= 3 && long.hasPrefix(short) { sim = max(sim, 0.95) }
+                best = max(best, sim)
+            }
+            total += best
+        }
+        return total / Double(max(c.count, q.count))
     }
 
     /// Similarité 0…1 fondée sur la distance de Levenshtein (sur les caractères).

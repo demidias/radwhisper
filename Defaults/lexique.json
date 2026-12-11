@@ -1,5 +1,5 @@
 {
-  "_aide": "vocabulaire : termes passés à Whisper pour l'orienter (≈ 150 mots max). remplacements : corrections appliquées après transcription (insensible à la casse, mot entier, la plus longue expression d'abord). regex : remplacements avancés (syntaxe Python).",
+  "_aide": "vocabulaire : termes passés à Whisper pour l'orienter (≈ 150 mots max). remplacements : corrections appliquées après transcription (insensible à la casse, mot entier, la plus longue expression d'abord). regex : remplacements avancés (syntaxe ICU, $1 pour le 1er groupe). Une règle qui ferait disparaître ou modifierait un chiffre est ignorée.",
   "vocabulaire": [
     "TDM", "IRM", "échographie", "scanner", "BI-RADS", "TI-RADS", "PI-RADS", "LI-RADS",
     "hépatomégalie", "splénomégalie", "stéatose", "cholécystite", "lithiase", "cholédoque",
@@ -32,7 +32,7 @@
     "flair": "FLAIR"
   },
   "regex": [
-    { "motif": "\\b(\\d+)\\s*(?:millimètres|millimètre|mm)\\b", "remplacement": "\\1 mm" },
-    { "motif": "\\b(\\d+)\\s*(?:centimètres|centimètre|cm)\\b", "remplacement": "\\1 cm" }
+    { "motif": "\\b(\\d+)\\s*(?:millimètres|millimètre|mm)\\b", "remplacement": "$1 mm" },
+    { "motif": "\\b(\\d+)\\s*(?:centimètres|centimètre|cm)\\b", "remplacement": "$1 cm" }
   ]
 }
