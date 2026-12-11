@@ -78,6 +78,32 @@ func process(_ raw: String, ctx: Context, app: String?, before: String?) -> Stri
 
 // Sortie ligne par ligne, même redirigée (diagnostic en cas d'arrêt brutal)
 setvbuf(stdout, nil, _IOLBF, 0)
+
+// Diagnostic (RADWHISPER_SIGNAUX=1) : adresse de l'instruction fautive en cas de plantage
+if ProcessInfo.processInfo.environment["RADWHISPER_SIGNAUX"] != nil {
+    var action = sigaction()
+    action.__sigaction_u.__sa_sigaction = { sig, _, ctx in
+        var pc: UInt64 = 0
+        if let ctx {
+            let uc = ctx.assumingMemoryBound(to: ucontext_t.self)
+            if let mc = uc.pointee.uc_mcontext { pc = mc.pointee.__ss.__pc }
+        }
+        var info = Dl_info()
+        var line = "signal \(sig) pc=0x\(String(pc, radix: 16))"
+        if dladdr(UnsafeRawPointer(bitPattern: UInt(pc)), &info) != 0 {
+            let image = info.dli_fname.map { String(cString: $0) } ?? "?"
+            let base = UInt64(UInt(bitPattern: info.dli_fbase))
+            let sym = info.dli_sname.map { String(cString: $0) } ?? "?"
+            line += " image=\(image) offset=0x\(String(pc - base, radix: 16)) symbole=\(sym)"
+        }
+        line += "\n"
+        _ = line.withCString { write(2, $0, strlen($0)) }
+        for s in Thread.callStackSymbols.prefix(25) { _ = (s + "\n").withCString { write(2, $0, strlen($0)) } }
+        _exit(128 + sig)
+    }
+    action.sa_flags = SA_SIGINFO
+    for sig in [SIGILL, SIGSEGV, SIGBUS, SIGTRAP, SIGABRT] { sigaction(sig, &action, nil) }
+}
 let args = Array(CommandLine.arguments.dropFirst())
 guard let command = args.first else { usage() }
 

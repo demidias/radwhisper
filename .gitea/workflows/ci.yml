@@ -42,11 +42,19 @@ jobs:
           ./dist/radwhisper-cli fichier /tmp/rw-dictee.aiff --bruit fort | head -6
           if [ -f dist/deepfilter/libdf.dylib ]; then
             set +e
-            RUST_BACKTRACE=1 ./dist/radwhisper-cli fichier /tmp/rw-dictee.aiff --bruit deepfilter > /tmp/rw-dfn.txt 2>&1
+            RADWHISPER_SIGNAUX=1 RUST_BACKTRACE=1 ./dist/radwhisper-cli fichier /tmp/rw-dictee.aiff --bruit deepfilter > /tmp/rw-dfn.txt 2>&1
             code=$?
             head -40 /tmp/rw-dfn.txt
             echo "code de sortie : $code"
             if [ $code -ne 0 ]; then
+              OFF=$(grep -o "offset=0x[0-9a-f]*" /tmp/rw-dfn.txt | head -1 | cut -d= -f2)
+              if [ -n "$OFF" ] && grep -q "image=.*libdf" /tmp/rw-dfn.txt; then
+                echo "── Instruction fautive dans libdf.dylib ($OFF)"
+                ADDR=$(printf "%016x" $((OFF)))
+                otool -tV dist/deepfilter/libdf.dylib | grep -n -B12 -A3 "^$ADDR" | head -40 || true
+                echo "── Symbole le plus proche"
+                nm -n dist/deepfilter/libdf.dylib | awk -v a=$((OFF)) '{ v=strtonum("0x"$1); if (v<=a) last=$0 } END { print last }' || true
+              fi
               R=$(ls -t /Users/runner/Library/Logs/DiagnosticReports/radwhisper-cli* 2>/dev/null | head -1)
               if [ -n "$R" ]; then
                 echo "── Rapport : $R"
