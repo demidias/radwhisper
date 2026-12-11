@@ -17,6 +17,8 @@ jobs:
         run: |
           sw_vers
           swift --version
+          sysctl -n machdep.cpu.brand_string
+          sysctl hw.optional | grep -E "arm\.FEAT_(FP16|DotProd|BF16|I8MM|SME)|neon" || true
 
       - name: Tests du cœur (post-traitement, modèles, garde-fous)
         run: swift run rw-checks
@@ -45,8 +47,6 @@ jobs:
             head -40 /tmp/rw-dfn.txt
             echo "code de sortie : $code"
             if [ $code -ne 0 ]; then
-              echo "── Pile au moment de l'arrêt (lldb)"
-              lldb --batch -o run -o "bt 30" -o "register read pc" -- ./dist/radwhisper-cli fichier /tmp/rw-dictee.aiff --bruit deepfilter 2>&1 | tail -60
               R=$(ls -t /Users/runner/Library/Logs/DiagnosticReports/radwhisper-cli* 2>/dev/null | head -1)
               if [ -n "$R" ]; then
                 echo "── Rapport : $R"

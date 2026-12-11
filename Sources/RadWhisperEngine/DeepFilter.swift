@@ -59,6 +59,9 @@ public final class DeepFilter {
                        model: model)
     }()
 
+    /// Traces de diagnostic (outil en ligne de commande).
+    nonisolated(unsafe) public static var trace: ((String) -> Void)?
+
     /// Bibliothèque et modèle présents.
     public static var isAvailable: Bool { library != nil }
 
@@ -75,13 +78,17 @@ public final class DeepFilter {
     private var output: [Float] = []       // 16 kHz débruité
     private var inBuf: [Float]
     private var outBuf: [Float]
+    private var firstFrame = true
 
     /// Charge le modèle (~0,5 s) : à faire hors du fil principal, une seule fois.
     public init?() {
         guard let lib = Self.library else { return nil }
+        Self.trace?("df_create(\(lib.model))")
         let st: OpaquePointer? = lib.model.withCString { lib.create($0, Self.attenuationLimit, nil) }
         guard let st else { return nil }
+        Self.trace?("df_get_frame_length")
         let hop = lib.frameLength(st)
+        Self.trace?("trame = \(hop)")
         guard hop > 0, let up = AVAudioConverter(from: format16, to: format48),
               let down = AVAudioConverter(from: format48, to: format16) else {
             lib.free(st)
@@ -113,12 +120,14 @@ public final class DeepFilter {
         var processed: [Float] = []
         var i = 0
         while i + hop <= pending.count {
+            if firstFrame { Self.trace?("df_process_frame (1re trame)") }
             for k in 0..<hop { inBuf[k] = pending[i + k] }
             _ = inBuf.withUnsafeMutableBufferPointer { inp in
                 outBuf.withUnsafeMutableBufferPointer { outp in
                     lib.process(state, inp.baseAddress!, outp.baseAddress!)
                 }
             }
+            if firstFrame { Self.trace?("1re trame traitée"); firstFrame = false }
             processed += outBuf
             i += hop
         }

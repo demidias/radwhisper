@@ -127,6 +127,7 @@ case "fichier":
         let tc = Date()
         let audio: [Float]
         if cleanup.noiseReduction == .deepfilter {
+            DeepFilter.trace = { print("  · DeepFilterNet : \($0)") }
             print("DeepFilterNet : bibliothèque \(DeepFilter.isAvailable ? "trouvée" : "absente")")
             guard let df = DeepFilter() else {
                 print("✗ DeepFilterNet indisponible (libdf.dylib / modèle introuvables)")
