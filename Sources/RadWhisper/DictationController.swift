@@ -77,15 +77,36 @@ final class DictationController {
         state = .loading
         hud.show(.loading, "Chargement du modèle de reconnaissance…")
         let s = settings.stt
+        let t0 = Date()
+        // Étape courante + temps écoulé, rafraîchis chaque seconde
+        final class Box: @unchecked Sendable { var text = "Chargement du modèle de reconnaissance…" }
+        let step = Box()
+        let timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.state == .loading else { return }
+                self.hud.show(.loading, "\(step.text) (\(Int(Date().timeIntervalSince(t0))) s)")
+            }
+        }
         Task {
+            defer { timer.invalidate() }
             do {
-                let t0 = Date()
-                try await transcriber.load(model: s.modele, offline: s.horsLigne)
+                try await transcriber.load(model: s.modele, offline: s.horsLigne) { p in
+                    let text: String
+                    switch p {
+                    case .downloading(let f):
+                        text = String(format: "Téléchargement du modèle (1re fois, ~1,6 Go) : %.0f %%", f * 100)
+                    case .compiling:
+                        text = "Optimisation du modèle pour la puce (1re fois : quelques minutes)…"
+                    case .warmingUp:
+                        text = "Préparation…"
+                    }
+                    DispatchQueue.main.async { step.text = text }
+                }
                 state = .ready
-                hud.show(.done, String(format: "RadWhisper prêt (%.1f s)", Date().timeIntervalSince(t0)), autoHide: 2)
+                hud.show(.done, String(format: "RadWhisper prêt (%.0f s)", Date().timeIntervalSince(t0)), autoHide: 2)
             } catch {
                 state = .failed(error.localizedDescription)
-                hud.show(.warning, error.localizedDescription, autoHide: 10)
+                hud.show(.warning, "Échec du chargement : \(error.localizedDescription)", autoHide: 15)
             }
         }
     }

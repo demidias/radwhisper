@@ -87,7 +87,14 @@ case "telecharger":
     let t0 = Date()
     let tr = Transcriber()
     do {
-        try await tr.load(model: model, offline: false)
+        try await tr.load(model: model, offline: false) { step in
+            switch step {
+            case .downloading(let f): print(String(format: "\rTéléchargement : %3.0f %%", f * 100), terminator: "")
+            case .compiling: print("\nOptimisation CoreML pour la puce…")
+            case .warmingUp: print("Préparation…")
+            }
+            fflush(stdout)
+        }
         print(String(format: "✓ Modèle prêt (%.1f s) : %@", Date().timeIntervalSince(t0),
                      Transcriber.localFolder(for: model) ?? "?"))
     } catch {

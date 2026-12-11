@@ -43,15 +43,37 @@ public actor Transcriber {
         return FileManager.default.fileExists(atPath: path) ? path : nil
     }
 
-    public func load(model: String, offline: Bool) async throws {
+    /// Étapes affichées pendant le chargement.
+    public enum LoadStep: Sendable {
+        case downloading(fraction: Double)
+        case compiling
+        case warmingUp
+    }
+
+    public func load(
+        model: String, offline: Bool, progress: (@Sendable (LoadStep) -> Void)? = nil
+    ) async throws {
         if loadedModel == model, pipe != nil { return }
         pipe = nil
         let base = Self.modelsDirectory
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
 
-        let folder = Self.localFolder(for: model)
+        var folder = Self.localFolder(for: model)
         if folder == nil && offline { throw TranscriberError.modelMissing(model) }
 
+        // 1. Téléchargement (premier lancement uniquement), avec progression
+        if folder == nil {
+            progress?(.downloading(fraction: 0))
+            let url = try await WhisperKit.download(
+                variant: model, downloadBase: base,
+                progressCallback: { p in progress?(.downloading(fraction: p.fractionCompleted)) })
+            folder = url.path
+            try? url.path.write(to: Self.markerURL(model), atomically: true, encoding: .utf8)
+        }
+
+        // 2. Chargement : macOS compile le modèle CoreML pour la puce
+        //    (long la première fois, mis en cache ensuite)
+        progress?(.compiling)
         let config = WhisperKitConfig(
             model: model,
             downloadBase: base,
@@ -61,13 +83,12 @@ public actor Transcriber {
             logLevel: .error,
             prewarm: true,
             load: true,
-            download: folder == nil
+            download: false
         )
         let p = try await WhisperKit(config)
-        if let f = p.modelFolder {
-            try? f.path.write(to: Self.markerURL(model), atomically: true, encoding: .utf8)
-        }
-        // Chauffe : compile les graphes CoreML et alloue les buffers
+
+        // 3. Chauffe : alloue les buffers pour que la 1re dictée soit rapide
+        progress?(.warmingUp)
         _ = try? await p.transcribe(
             audioArray: [Float](repeating: 0, count: 16_000),
             decodeOptions: Self.options(language: "fr", prompt: nil, pipe: p))

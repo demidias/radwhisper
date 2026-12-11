@@ -69,7 +69,7 @@ final class HUDController {
 
     init() {
         panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 460, height: 64),
+            contentRect: NSRect(x: 0, y: 0, width: 720, height: 64),
             styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: true)
         panel.isFloatingPanel = true
         panel.level = .statusBar
