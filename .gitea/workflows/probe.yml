@@ -1,0 +1,20 @@
+name: probe-runner-mac
+on: [push]
+jobs:
+  probe:
+    runs-on: macos-latest
+    steps:
+      - name: Environnement du runner
+        run: |
+          sw_vers || true
+          uname -a
+          sysctl -n machdep.cpu.brand_string || true
+          sysctl -n hw.memsize || true
+          xcode-select -p || true
+          xcodebuild -version || true
+          swift --version || true
+          which brew python3 git node || true
+          python3 --version || true
+          security find-identity -v -p codesigning || true
+          df -h ~ | tail -1
+          whoami; echo "HOME=$HOME"; pwd
