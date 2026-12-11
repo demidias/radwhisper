@@ -73,4 +73,22 @@ public enum ConfigStore {
         let macros = MacroLibrary.load(directory: macrosDirectory)
         return LoadedConfig(settings: settings, lexicon: lexicon, macros: macros, warnings: warnings)
     }
+
+    public static var trainingDirectory: URL {
+        directory.appendingPathComponent("entrainement", isDirectory: true)
+    }
+
+    /// Ajoute (ou remplace) une entrée « remplacements » de lexique.json.
+    public static func addReplacement(from: String, to: String) throws {
+        installDefaultsIfNeeded()
+        let url = directory.appendingPathComponent("lexique.json")
+        var obj: [String: Any] = [:]
+        if let d = try? Data(contentsOf: url),
+           let o = try JSONSerialization.jsonObject(with: d) as? [String: Any] { obj = o }
+        var repl = obj["remplacements"] as? [String: String] ?? [:]
+        repl[from.lowercased()] = to
+        obj["remplacements"] = repl
+        let data = try JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+        try data.write(to: url, options: .atomic)
+    }
 }

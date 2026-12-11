@@ -1,0 +1,302 @@
+import RadWhisperCore
+import SwiftUI
+
+struct WorkshopView: View {
+    @ObservedObject var model: WorkshopModel
+
+    var body: some View {
+        VStack(spacing: 0) {
+            TabView(selection: $model.tab) {
+                CorpusTab(model: model).tabItem { Text("Comptes rendus") }.tag(WorkshopModel.Tab.corpus)
+                ReadingTab(model: model).tabItem { Text("Lecture guidée") }.tag(WorkshopModel.Tab.reading)
+                DictationTab(model: model).tabItem { Text("Dictée et correction") }.tag(WorkshopModel.Tab.dictation)
+                DataTab(model: model).tabItem { Text("Données") }.tag(WorkshopModel.Tab.data)
+            }
+            .padding(12)
+            Divider()
+            HStack {
+                Toggle("Je dicte la ponctuation (« virgule », « à la ligne »…)", isOn: $model.dictatePunctuation)
+                    .toggleStyle(.checkbox)
+                Spacer()
+                if let m = model.message {
+                    Text(m).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Text(String(format: "%.1f min enregistrées", model.stats.seconds / 60))
+                    .monospacedDigit().foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 16).padding(.vertical, 8)
+        }
+        .frame(minWidth: 860, minHeight: 560)
+    }
+}
+
+// MARK: - Comptes rendus
+
+struct CorpusTab: View {
+    @ObservedObject var model: WorkshopModel
+
+    var body: some View {
+        HSplitView {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Button("Nouveau") { model.newReport() }
+                    Button("Importer…") { model.importFiles() }
+                }
+                List(selection: $model.selectedReportID) {
+                    ForEach(model.corpus) { r in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(r.titre).lineLimit(1)
+                            Text("\(r.type) · \(ReadingSegmenter.segments(r.texte).count) passages")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        .tag(r.id)
+                    }
+                }
+                Text("Collez ou importez des comptes rendus **anonymisés** (Word, RTF, texte).")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .frame(minWidth: 240, maxWidth: 320)
+
+            if let id = model.selectedReportID, let report = model.corpus.first(where: { $0.id == id }) {
+                ReportEditor(model: model, report: report).id(id)
+            } else {
+                Text("Ajoutez un compte rendu pour commencer.").foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+    }
+}
+
+struct ReportEditor: View {
+    @ObservedObject var model: WorkshopModel
+    @State var report: CorpusReport
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                TextField("Titre", text: $report.titre).textFieldStyle(.roundedBorder)
+                Picker("", selection: $report.type) {
+                    ForEach(CorpusReport.types, id: \.self) { Text($0).tag($0) }
+                }
+                .frame(width: 160)
+            }
+            TextEditor(text: $report.texte)
+                .font(.system(size: 13))
+                .border(Color.secondary.opacity(0.3))
+            HStack {
+                Button("Supprimer", role: .destructive) { model.deleteReport(report.id) }
+                Spacer()
+                Button("Lire ce compte rendu") {
+                    model.updateReport(report)
+                    model.readingReportID = report.id
+                    model.readingIndex = 0
+                    model.tab = .reading
+                }
+                .disabled(report.texte.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }
+        .padding(.leading, 8)
+        .onChange(of: report) { _, new in model.updateReport(new) }
+    }
+}
+
+// MARK: - Bouton d'enregistrement
+
+struct RecordControls: View {
+    @ObservedObject var model: WorkshopModel
+    /// Espace = enregistrer (désactivé quand un champ de texte est éditable)
+    var spaceShortcut = true
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button {
+                model.toggleRecording()
+            } label: {
+                Label(model.phase == .recording ? "Arrêter" : "Enregistrer",
+                      systemImage: model.phase == .recording ? "stop.circle.fill" : "record.circle")
+                    .frame(minWidth: 110)
+            }
+            .controlSize(.large)
+            .keyboardShortcut(spaceShortcut ? .space : .init("r"), modifiers: spaceShortcut ? [] : .command)
+            .disabled(model.phase == .transcribing)
+
+            switch model.phase {
+            case .recording:
+                LevelBars(level: model.level)
+                Text(spaceShortcut ? "Écoute… (Espace, ou relâcher Option droite)" : "Écoute… (⌘R, ou relâcher Option droite)")
+                    .foregroundStyle(.secondary)
+            case .transcribing:
+                ProgressView().controlSize(.small)
+                Text("Transcription…").foregroundStyle(.secondary)
+            default:
+                Text(spaceShortcut ? "Espace, ou maintenir Option droite" : "⌘R, ou maintenir Option droite")
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+        }
+    }
+}
+
+// MARK: - Lecture guidée
+
+struct ReadingTab: View {
+    @ObservedObject var model: WorkshopModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Picker("Compte rendu :", selection: $model.readingReportID) {
+                    Text("Tous").tag(UUID?.none)
+                    ForEach(model.corpus) { Text($0.titre).tag(UUID?.some($0.id)) }
+                }
+                .frame(maxWidth: 420)
+                Spacer()
+                Text("\(model.pendingPassages.count) passage(s) restant(s)").foregroundStyle(.secondary)
+            }
+
+            if let p = model.currentPassage {
+                Text("\(p.reportTitle) — passage \(p.index + 1)/\(p.count)").font(.caption).foregroundStyle(.secondary)
+                ScrollView {
+                    Text(p.text)
+                        .font(.system(size: 22, weight: .regular))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                }
+                .frame(minHeight: 120)
+                if model.dictatePunctuation {
+                    Text("À prononcer : " + SpokenForm.make(p.text, dictatePunctuation: true))
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                RecordControls(model: model)
+
+                if model.phase == .review {
+                    GroupBox("Entendu par le modèle actuel") {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(model.heardText).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+                            if let w = model.heardWER {
+                                Text(String(format: "Précision : %.0f %%", max(0, 1 - w) * 100))
+                                    .font(.caption).foregroundStyle(w < 0.05 ? .green : (w < 0.15 ? .orange : .red))
+                            }
+                        }
+                    }
+                    HStack {
+                        Button("Réécouter") { model.playLastTake() }
+                        Button("Recommencer") { model.resetTake() }
+                        Spacer()
+                        Button("Passer") { model.skipPassage() }
+                        Button("Valider et suivant") { model.validateReading() }
+                            .keyboardShortcut(.return, modifiers: [])
+                            .buttonStyle(.borderedProminent)
+                    }
+                } else {
+                    HStack { Spacer(); Button("Passer") { model.skipPassage() } }
+                }
+            } else {
+                Text(model.corpus.isEmpty
+                     ? "Ajoutez des comptes rendus dans l'onglet « Comptes rendus »."
+                     : "Tous les passages ont été lus. Ajoutez d'autres comptes rendus ou passez à la dictée.")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+}
+
+// MARK: - Dictée et correction
+
+struct DictationTab: View {
+    @ObservedObject var model: WorkshopModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Dictez comme d'habitude, corrigez le texte, puis validez : l'exemple servira à l'entraînement, et vos corrections récurrentes peuvent rejoindre le lexique immédiatement.")
+                .foregroundStyle(.secondary)
+            RecordControls(model: model, spaceShortcut: false)
+            TextEditor(text: $model.editedText)
+                .font(.system(size: 15))
+                .border(Color.secondary.opacity(0.3))
+                .disabled(model.phase != .review)
+            HStack {
+                Button("Réécouter") { model.playLastTake() }.disabled(model.phase != .review)
+                Button("Abandonner") {
+                    model.resetTake()
+                    model.editedText = ""
+                }
+                .disabled(model.phase != .review)
+                Spacer()
+                Button("Valider la correction") { model.validateDictation() }
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(model.phase != .review)
+            }
+            if !model.suggestions.isEmpty {
+                GroupBox("Corrections détectées — ajouter au lexique ?") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(model.suggestions, id: \.self) { c in
+                            HStack {
+                                Text("« \(c.from) » → « \(c.to) »")
+                                Spacer()
+                                Button("Ajouter") { model.addSuggestionToLexicon(c) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Données
+
+struct DataTab: View {
+    @ObservedObject var model: WorkshopModel
+
+    var body: some View {
+        let s = model.stats
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 28) {
+                stat("Exemples", "\(s.count)")
+                stat("Lecture", String(format: "%.1f min", s.readingSeconds / 60))
+                stat("Dictée", String(format: "%.1f min", s.dictationSeconds / 60))
+                stat("Précision du modèle actuel", s.meanWER.map { String(format: "%.0f %%", max(0, 1 - $0) * 100) } ?? "—")
+            }
+            GroupBox("Entraînement") {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Objectif : 30 à 60 min pour un premier gain, 2 à 5 h pour un gain net.")
+                    ProgressView(value: min(1, s.seconds / 3600)) { Text("Vers 1 h d'enregistrements") }
+                    Text("L'entraînement du modèle sur ces exemples arrive dans la prochaine version de RadWhisper.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Table(model.samples) {
+                TableColumn("Date") { Text($0.date.formatted(date: .abbreviated, time: .shortened)) }.width(130)
+                TableColumn("Source") { Text($0.source == "lecture" ? "Lecture" : "Dictée") }.width(60)
+                TableColumn("Durée") { Text(String(format: "%.1f s", $0.duree)) }.width(50)
+                TableColumn("Texte") { Text($0.texteEcrit).lineLimit(1) }
+                TableColumn("") { sample in
+                    HStack {
+                        Button { model.play(sample) } label: { Image(systemName: "play.fill") }.buttonStyle(.borderless)
+                        Button { model.delete(sample) } label: { Image(systemName: "trash") }.buttonStyle(.borderless)
+                    }
+                }
+                .width(50)
+            }
+            HStack {
+                Button("Ouvrir le dossier") { model.openFolder() }
+                Spacer()
+                Button("Tout supprimer…", role: .destructive) { model.deleteAll() }.disabled(model.samples.isEmpty)
+            }
+            Text("Les enregistrements restent sur ce Mac (exclus des sauvegardes Time Machine).")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func stat(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading) {
+            Text(value).font(.title2.monospacedDigit())
+            Text(title).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}

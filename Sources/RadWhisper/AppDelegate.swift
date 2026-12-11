@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private let controller = DictationController()
     private let menu = NSMenu()
+    private lazy var workshop = WorkshopWindowController(controller: controller)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -94,6 +95,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(macrosItem)
         menu.addItem(.separator())
 
+        menu.addItem(item("Atelier d'entraînement…", #selector(openWorkshop)))
+        menu.addItem(.separator())
         menu.addItem(item("Ouvrir le dossier de configuration", #selector(openConfig)))
         menu.addItem(item("Recharger la configuration", #selector(reload)))
 
@@ -150,6 +153,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Laisse le menu se fermer et l'app précédente reprendre le focus
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(200)) { self.controller.insertMacro(m) }
     }
+
+    @objc private func openWorkshop() { workshop.show() }
 
     @objc private func openConfig() {
         ConfigStore.installDefaultsIfNeeded()

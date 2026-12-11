@@ -160,6 +160,15 @@ final class DictationController {
     // MARK: - Actions
 
     private func handle(_ a: HotkeyManager.Action) {
+        // Atelier d'entraînement au premier plan : la touche de dictée lui revient
+        if let h = workshopHotkey, NSApp.isActive {
+            switch a {
+            case .dictateDown: h(.down); return
+            case .dictateUp: h(.up); return
+            case .dictateAbort, .cancel: h(.cancel); return
+            default: break
+            }
+        }
         let toggle = settings.raccourcis.mode == "bascule"
         switch a {
         case .dictateDown:
@@ -178,6 +187,10 @@ final class DictationController {
     }
 
     private func handleHID(_ action: HIDManager.Action, _ pressed: Bool) {
+        if let h = workshopHotkey, NSApp.isActive {
+            if action == .dicter { h(pressed ? .down : .up); return }
+            if action == .bascule, pressed { h(.toggle); return }
+        }
         switch action {
         case .dicter: pressed ? startRecording() : stopRecording()
         case .bascule: if pressed { state == .recording ? stopRecording() : startRecording() }
@@ -390,4 +403,63 @@ final class DictationController {
     }
 
     var isLearningHID: Bool { learningHID }
+
+    // MARK: - Atelier d'entraînement
+
+    enum WorkshopKey { case down, up, toggle, cancel }
+    /// Défini par l'atelier : reçoit la touche de dictée quand RadWhisper est au premier plan.
+    var workshopHotkey: ((WorkshopKey) -> Void)?
+
+    struct WorkshopTake {
+        let audio: [Float]
+        let raw: String
+        let processed: String
+        let seconds: Double
+    }
+
+    var inputLevel: Float { recorder.level }
+
+    /// Démarre un enregistrement pour l'atelier. Renvoie un message d'erreur, ou nil.
+    func workshopBegin() -> String? {
+        switch state {
+        case .ready: break
+        case .loading: return "Le modèle est en cours de chargement…"
+        case .failed(let m): return m
+        case .recording, .processing: return "Une dictée est déjà en cours."
+        }
+        do { try recorder.begin() } catch { return error.localizedDescription }
+        state = .recording
+        if settings.general.sons { NSSound(named: "Tink")?.play() }
+        return nil
+    }
+
+    func workshopCancel() {
+        guard state == .recording else { return }
+        recorder.cancel()
+        state = .ready
+    }
+
+    /// Arrête l'enregistrement, transcrit (niveau 1, sans LLM ni contexte).
+    func workshopEnd() async throws -> WorkshopTake? {
+        guard state == .recording else { return nil }
+        let audio = recorder.end()
+        if settings.general.sons { NSSound(named: "Pop")?.play() }
+        let seconds = Double(audio.count) / 16_000
+        guard seconds >= 0.3, Self.rms(audio) >= Float(settings.stt.seuilSilence) else {
+            state = .ready
+            return nil
+        }
+        state = .processing
+        defer { state = .ready }
+        let prompt = settings.stt.vocabulaireCommePrompt ? config.lexicon.whisperPrompt() : nil
+        let raw = try await transcriber.transcribe(audio, language: settings.stt.langue, prompt: prompt)
+        let processed = TextPipeline(lexicon: config.lexicon).process(raw, settings: settings.effective(for: nil))
+        return WorkshopTake(audio: audio, raw: raw, processed: processed, seconds: seconds)
+    }
+
+    /// Ajoute un remplacement au lexique et recharge la configuration.
+    func addLexiconReplacement(from: String, to: String) throws {
+        try ConfigStore.addReplacement(from: from, to: to)
+        config = ConfigStore.load()
+    }
 }

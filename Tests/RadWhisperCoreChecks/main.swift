@@ -51,6 +51,15 @@ func run(_ name: String, _ body: () throws -> Void) {
 }
 
 func runAll() {
+    run("TrainingTests.formeDitePonctuation") { TrainingTests().formeDitePonctuation() }
+    run("TrainingTests.formeDiteAllerRetour") { TrainingTests().formeDiteAllerRetour() }
+    run("TrainingTests.formeDiteNaturelle") { TrainingTests().formeDiteNaturelle() }
+    run("TrainingTests.decoupage") { TrainingTests().decoupage() }
+    run("TrainingTests.tauxErreur") { TrainingTests().tauxErreur() }
+    run("TrainingTests.correctionsDetectees") { TrainingTests().correctionsDetectees() }
+    run("TrainingTests.wav") { TrainingTests().wav() }
+    run("TrainingTests.typeDevine") { TrainingTests().typeDevine() }
+    run("TrainingTests.stockage") { try TrainingTests().stockage() }
     run("CommandTests.virguleEtPoint") { CommandTests().virguleEtPoint() }
     run("CommandTests.absorbeLaPonctuationDeWhisper") { CommandTests().absorbeLaPonctuationDeWhisper() }
     run("CommandTests.aLaLigneEtParagraphe") { CommandTests().aLaLigneEtParagraphe() }

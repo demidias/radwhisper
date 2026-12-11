@@ -1,0 +1,77 @@
+import AppKit
+import SwiftUI
+
+/// Fenêtre de l'atelier. RadWhisper est une app de barre des menus : on
+/// devient une app « normale » le temps que la fenêtre est ouverte (pour avoir
+/// le focus clavier et une entrée dans Cmd+Tab), puis on redevient discret.
+@MainActor
+final class WorkshopWindowController: NSObject, NSWindowDelegate {
+    private var window: NSWindow?
+    private var model: WorkshopModel?
+    private let controller: DictationController
+
+    init(controller: DictationController) {
+        self.controller = controller
+    }
+
+    func show() {
+        if window == nil {
+            let m = WorkshopModel(controller: controller)
+            let w = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 980, height: 660),
+                styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+            w.title = "RadWhisper — Atelier d'entraînement"
+            w.contentViewController = NSHostingController(rootView: WorkshopView(model: m))
+            w.isReleasedWhenClosed = false
+            w.delegate = self
+            w.center()
+            window = w
+            model = m
+        }
+        model?.reload()
+        controller.workshopHotkey = { [weak self] key in
+            guard let self, self.window?.isKeyWindow == true else { return }
+            self.model?.handleKey(key)
+        }
+        installMainMenuIfNeeded()
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+        window?.makeKeyAndOrderFront(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        model?.cancelRecording()
+        model?.stopPlayback()
+        controller.workshopHotkey = nil
+        NSApp.setActivationPolicy(.accessory)
+    }
+
+    /// Menu principal minimal : indispensable pour Cmd+C / Cmd+V / Cmd+Z
+    /// dans les champs de texte de l'atelier.
+    private func installMainMenuIfNeeded() {
+        guard NSApp.mainMenu == nil || NSApp.mainMenu?.items.isEmpty == true else { return }
+        let main = NSMenu()
+
+        let appItem = NSMenuItem()
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "Fermer la fenêtre", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        appMenu.addItem(withTitle: "Quitter RadWhisper", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appItem.submenu = appMenu
+        main.addItem(appItem)
+
+        let editItem = NSMenuItem()
+        let edit = NSMenu(title: "Édition")
+        edit.addItem(withTitle: "Annuler", action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = edit.addItem(withTitle: "Rétablir", action: Selector(("redo:")), keyEquivalent: "z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Couper", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copier", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Coller", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Tout sélectionner", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editItem.submenu = edit
+        main.addItem(editItem)
+
+        NSApp.mainMenu = main
+    }
+}
