@@ -29,18 +29,34 @@ public enum CloudAIError: LocalizedError {
 
 /// Clé API rangée dans le Trousseau macOS (jamais dans config.json).
 /// Repli : variable d'environnement ANTHROPIC_API_KEY (outil en ligne de commande).
+///
+/// L'app est signée « ad hoc » : sa signature change à chaque version, et un
+/// élément du trousseau réservé à « l'app qui l'a créé » déclencherait une
+/// demande de mot de passe à chaque mise à jour. Cette demande bloquerait le
+/// fil principal, donc aussi l'interception du clavier (raccourci de dictée) :
+/// plus aucune touche ne passerait. D'où :
+/// - lecture sans aucune interface (jamais de demande) ;
+/// - élément enregistré avec un accès sans confirmation, sous un nouveau nom de
+///   compte (l'ancien élément, s'il existe, est simplement ignoré).
 public enum APIKeyStore {
     private static let service = "fr.radwhisper.ia-externe"
-    private static let account = "anthropic"
+    private static let account = "anthropic-v2"
+    private static let label = "RadWhisper — clé API IA externe"
 
-    public static func load() -> String? {
-        var query: [String: Any] = [
+    private static var baseQuery: [String: Any] {
+        [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
         ]
+    }
+
+    public static func load() -> String? {
+        var query = baseQuery
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        // Jamais de fenêtre de mot de passe : en cas de refus, on considère la clé absente
+        query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
         var item: CFTypeRef?
         if SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
            let d = item as? Data, let k = String(data: d, encoding: .utf8), !k.isEmpty {
@@ -50,30 +66,38 @@ public enum APIKeyStore {
         return nil
     }
 
-    public static var isConfigured: Bool { load() != nil }
+    /// Présence de la clé, sans lire son contenu (aucune demande d'autorisation).
+    public static var isConfigured: Bool {
+        var query = baseQuery
+        query[kSecReturnAttributes as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+        var item: CFTypeRef?
+        let st = SecItemCopyMatching(query as CFDictionary, &item)
+        if st == errSecSuccess || st == errSecInteractionNotAllowed { return true }
+        return !(ProcessInfo.processInfo.environment["ANTHROPIC_API_KEY"] ?? "").isEmpty
+    }
 
     @discardableResult
     public static func save(_ key: String) -> Bool {
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
         delete()
-        let attrs: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecAttrLabel as String: "RadWhisper — clé API IA externe",
-            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlocked,
-            kSecValueData as String: Data(trimmed.utf8),
-        ]
+        var attrs = baseQuery
+        attrs[kSecAttrLabel as String] = label
+        attrs[kSecValueData as String] = Data(trimmed.utf8)
+        // Liste d'applications de confiance vide : lecture sans confirmation,
+        // y compris par les versions suivantes de RadWhisper.
+        var access: SecAccess?
+        if SecAccessCreate(label as CFString, [] as CFArray, &access) == errSecSuccess, let access {
+            attrs[kSecAttrAccess as String] = access
+        }
         return SecItemAdd(attrs as CFDictionary, nil) == errSecSuccess
     }
 
     public static func delete() {
-        let q: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-        ]
+        var q = baseQuery
+        q[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
         SecItemDelete(q as CFDictionary)
     }
 }

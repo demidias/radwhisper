@@ -80,8 +80,13 @@ final class HotkeyManager {
     static let syntheticMarker: Int64 = 0x5241_4457  // "RADW"
 
     var onAction: ((Action) -> Void)?
-    /// Interrogé pour savoir si Échap doit être intercepté.
-    var isRecording: () -> Bool = { false }
+    /// Dictée en cours (Échap n'est intercepté que pendant une dictée) ; écrit par le fil principal, lu par le fil du clavier.
+    var recording: Bool {
+        get { recordingLock.lock(); defer { recordingLock.unlock() }; return _recording }
+        set { recordingLock.lock(); _recording = newValue; recordingLock.unlock() }
+    }
+    private var _recording = false
+    private let recordingLock = NSLock()
 
     private var dictate: Hotkey?
     private var next: Hotkey?
@@ -132,17 +137,41 @@ final class HotkeyManager {
         }
         tap = t
         source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, t, 0)
-        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        // Fil dédié : si le fil principal est occupé (boîte de dialogue système,
+        // chargement…), le clavier du Mac continue de fonctionner.
+        let loop = Self.tapRunLoop
+        CFRunLoopAddSource(loop, source, .commonModes)
         CGEvent.tapEnable(tap: t, enable: true)
+        CFRunLoopWakeUp(loop)
         return true
     }
 
     func stop() {
         if let t = tap { CGEvent.tapEnable(tap: t, enable: false) }
-        if let s = source { CFRunLoopRemoveSource(CFRunLoopGetMain(), s, .commonModes) }
+        if let s = source { CFRunLoopRemoveSource(Self.tapRunLoop, s, .commonModes) }
         tap = nil
         source = nil
     }
+
+    /// Boucle d'événements du fil réservé à l'interception du clavier.
+    private static let tapRunLoop: CFRunLoop = {
+        var loop: CFRunLoop?
+        let ready = DispatchSemaphore(value: 0)
+        let thread = Thread {
+            loop = CFRunLoopGetCurrent()
+            // Source factice : la boucle ne s'arrête pas faute de source
+            var ctx = CFRunLoopSourceContext()
+            let keepAlive = CFRunLoopSourceCreate(kCFAllocatorDefault, 0, &ctx)
+            CFRunLoopAddSource(loop, keepAlive, .commonModes)
+            ready.signal()
+            while true { CFRunLoopRun() }
+        }
+        thread.name = "fr.radwhisper.clavier"
+        thread.qualityOfService = .userInteractive
+        thread.start()
+        ready.wait()
+        return loop!
+    }()
 
     private func emit(_ a: Action) {
         DispatchQueue.main.async { [weak self] in self?.onAction?(a) }
@@ -201,7 +230,7 @@ final class HotkeyManager {
         }
 
         guard isDown else { return pass }
-        if let k = cancelKey, k.matchesKey(code, flags: flags), isRecording() {
+        if let k = cancelKey, k.matchesKey(code, flags: flags), recording {
             emit(.cancel)
             return nil
         }

@@ -7,7 +7,12 @@ import RadWhisperEngine
 final class DictationController {
     enum State: Equatable { case loading, ready, recording, processing, failed(String) }
 
-    private(set) var state: State = .loading { didSet { onStateChange?() } }
+    private(set) var state: State = .loading {
+        didSet {
+            hotkeys.recording = state == .recording
+            onStateChange?()
+        }
+    }
     var onStateChange: (() -> Void)?
 
     private(set) var config: LoadedConfig
@@ -44,7 +49,6 @@ final class DictationController {
         }
 
         hotkeys.onAction = { [weak self] in self?.handle($0) }
-        hotkeys.isRecording = { [weak self] in self?.state == .recording }
         applyRuntimeSettings()
 
         for w in config.warnings { hud.show(.warning, w, autoHide: 8) }
