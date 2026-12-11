@@ -1,27 +1,32 @@
 import AVFoundation
+import AudioToolbox
 import CoreAudio
 import Foundation
 import RadWhisperCore
 
 /// Capture micro → mono 16 kHz Float32 (format attendu par Whisper).
 ///
+/// Lecture directe du périphérique choisi par une unité audio HAL (CoreAudio),
+/// sans AVAudioEngine : celui-ci, quand le micro n'est pas aussi la sortie
+/// audio, passe par un agrégat caché (« CADefaultDeviceAggregate ») qui peut
+/// ne rien laisser passer avec un micro USB à une autre fréquence (SpeechMike).
+///
 /// - Choix du périphérique par sous-chaîne de son nom (« SpeechMike »…).
-/// - Mode « toujours ouvert » : le moteur tourne en continu et garde un
-///   tampon circulaire de pré-enregistrement, pour ne jamais couper le début
-///   du premier mot.
+/// - Mode « toujours ouvert » : capture continue et tampon circulaire de
+///   pré-enregistrement, pour ne jamais couper le début du premier mot.
 final class AudioRecorder {
-    /// Recréé à chaque changement de micro : un moteur déjà utilisé garde
-    /// souvent le format de l'ancien périphérique.
-    private var engine = AVAudioEngine()
-    private var selectedDevice: AudioDeviceID?
-    private var configObserver: NSObjectProtocol?
     private let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
+    private let input = HALInput()
+    /// Conversion de fréquence (fil `queue` uniquement).
     private var converter: AVAudioConverter?
+    private var sourceFormat: AVAudioFormat?
+    private let queue = DispatchQueue(label: "fr.radwhisper.audio", qos: .userInteractive)
     private let lock = NSLock()
     private var samples: [Float] = []
     private var preroll: [Float] = []
     private var recording = false
     private var running = false
+    private var selectedDevice: AudioDeviceID?
 
     private(set) var alwaysOn = false
     private var prerollCount = 4_800
@@ -31,6 +36,20 @@ final class AudioRecorder {
     var deviceName: String?
     /// Nettoyage appliqué à l'audio rendu par end() (dictée et atelier).
     var cleanup = AudioCleanup.Options()
+
+    /// Diagnostic de la dernière capture.
+    struct Stats {
+        var device = ""
+        var sampleRate: Double = 0
+        var channels = 0
+        /// Crête par canal (0…1) avant mixage
+        var channelPeaks: [Float] = []
+        var seconds: Double = 0
+        var isSilent: Bool { (channelPeaks.max() ?? 0) < 0.000_5 }
+    }
+    private(set) var lastStats = Stats()
+    /// Audio brut (16 kHz, avant nettoyage) de la dernière capture.
+    private(set) var lastRaw: [Float] = []
 
     func configure(deviceSubstring: String, alwaysOn: Bool, prerollMs: Int) {
         stopEngine()
@@ -46,27 +65,7 @@ final class AudioRecorder {
                 Log.app.error("Micro « \(deviceSubstring, privacy: .public) » introuvable : micro par défaut utilisé")
             }
         }
-        if selectedDevice == nil { selectedDevice = Self.defaultInputDevice() }
-        rebuildEngine()
         if alwaysOn { try? startEngine() }
-    }
-
-    /// Nouveau moteur branché sur le micro choisi.
-    private func rebuildEngine() {
-        if let o = configObserver { NotificationCenter.default.removeObserver(o) }
-        engine = AVAudioEngine()
-        if let id = selectedDevice { setInputDevice(id) }
-        // Micro débranché, changement de format… : on repart sur un moteur neuf
-        configObserver = NotificationCenter.default.addObserver(
-            forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
-        ) { [weak self] _ in
-            guard let self else { return }
-            Log.app.info("Configuration audio modifiée : moteur reconstruit")
-            let wasRunning = self.running
-            self.stopEngine()
-            self.rebuildEngine()
-            if wasRunning { try? self.startEngine() }
-        }
     }
 
     // MARK: - Enregistrement
@@ -76,72 +75,77 @@ final class AudioRecorder {
         samples = alwaysOn ? preroll : []
         recording = true
         lock.unlock()
+        input.resetPeaks()
         if !running { try startEngine() }
     }
 
-    /// Arrête l'enregistrement et renvoie l'audio capturé.
+    /// Arrête l'enregistrement et renvoie l'audio capturé (nettoyé).
     func end() -> [Float] {
+        if !alwaysOn { stopEngine() }
+        // Laisser passer les derniers tampons en cours de conversion
+        queue.sync {}
         lock.lock()
         recording = false
         let out = samples
         samples = []
         lock.unlock()
-        if !alwaysOn { stopEngine() }
+        var st = Stats()
+        st.device = input.deviceLabel
+        st.sampleRate = input.sampleRate
+        st.channels = input.channels
+        st.channelPeaks = input.peaks
+        st.seconds = Double(out.count) / 16_000
+        lastStats = st
+        lastRaw = out
+        if st.isSilent && !out.isEmpty {
+            Log.app.error("Capture silencieuse : \(st.device, privacy: .public), \(st.sampleRate, privacy: .public) Hz, \(st.channels, privacy: .public) canaux")
+        }
         return AudioCleanup.process(out, options: cleanup)
     }
 
     func cancel() { _ = end() }
 
-    // MARK: - Moteur
+    // MARK: - Capture
 
     private func startEngine() throws {
-        var input = engine.inputNode
-        // Format réel du micro (fréquence et canaux) : un tap dont la fréquence
-        // diffère de celle du matériel fait planter l'application.
-        var hw = input.inputFormat(forBus: 0)
-        if hw.sampleRate <= 0 || hw.channelCount == 0 {
-            rebuildEngine()
-            input = engine.inputNode
-            hw = input.inputFormat(forBus: 0)
+        // Micro par défaut relu à chaque démarrage (il peut avoir changé)
+        guard let device = selectedDevice ?? Self.defaultInputDevice() else {
+            throw NSError(domain: "RadWhisper", code: 1, userInfo: [NSLocalizedDescriptionKey: "Aucun micro disponible."])
         }
-        guard hw.sampleRate > 0, hw.channelCount > 0,
-              let tapFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: hw.sampleRate,
-                                            channels: hw.channelCount, interleaved: false) else {
-            throw NSError(domain: "RadWhisper", code: 1, userInfo: [NSLocalizedDescriptionKey:
-                "Micro inutilisable (\(deviceName ?? "micro par défaut")) : choisissez-en un autre dans le menu Micro."])
+        input.onSamples = { [weak self] mono, rate in
+            self?.queue.async { self?.handle(mono, rate: rate) }
         }
-        Log.app.info("Micro : \(hw.sampleRate, privacy: .public) Hz, \(hw.channelCount, privacy: .public) canal(aux)")
-        converter = AVAudioConverter(from: tapFormat, to: target)
-        input.removeTap(onBus: 0)
-        input.installTap(onBus: 0, bufferSize: 1024, format: tapFormat) { [weak self] buffer, _ in
-            self?.handle(buffer)
-        }
-        engine.prepare()
         do {
-            try engine.start()
+            try input.start(device: device, label: deviceName ?? Self.name(of: device) ?? "micro")
         } catch {
-            input.removeTap(onBus: 0)
             throw NSError(domain: "RadWhisper", code: 2, userInfo: [NSLocalizedDescriptionKey:
                 "Impossible de démarrer le micro \(deviceName ?? "") : \(error.localizedDescription)"])
         }
+        Log.app.info("Micro : \(self.input.deviceLabel, privacy: .public), \(self.input.sampleRate, privacy: .public) Hz, \(self.input.channels, privacy: .public) canal(aux)")
         running = true
     }
 
     private func stopEngine() {
         guard running else { return }
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
+        input.stop()
         running = false
         level = 0
     }
 
-    private func handle(_ buffer: AVAudioPCMBuffer) {
-        if converter?.inputFormat != buffer.format {
-            converter = AVAudioConverter(from: buffer.format, to: target)
+    /// Fil `queue` : conversion vers 16 kHz et accumulation.
+    private func handle(_ mono: [Float], rate: Double) {
+        guard !mono.isEmpty, rate > 0 else { return }
+        if sourceFormat?.sampleRate != rate {
+            sourceFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 1, interleaved: false)
+            converter = sourceFormat.flatMap { AVAudioConverter(from: $0, to: target) }
         }
-        guard let converter else { return }
-        let ratio = target.sampleRate / buffer.format.sampleRate
-        let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio + 32)
+        guard let fmt = sourceFormat, let converter,
+              let buffer = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(mono.count)) else { return }
+        buffer.frameLength = AVAudioFrameCount(mono.count)
+        mono.withUnsafeBufferPointer { src in
+            buffer.floatChannelData![0].update(from: src.baseAddress!, count: mono.count)
+        }
+        let capacity = AVAudioFrameCount(Double(mono.count) * 16_000 / rate + 64)
         guard let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { return }
         var consumed = false
         var error: NSError?
@@ -173,15 +177,6 @@ final class AudioRecorder {
     }
 
     // MARK: - Périphériques CoreAudio
-
-    private func setInputDevice(_ id: AudioDeviceID) {
-        guard let unit = engine.inputNode.audioUnit else { return }
-        var dev = id
-        let status = AudioUnitSetProperty(
-            unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
-            &dev, UInt32(MemoryLayout<AudioDeviceID>.size))
-        if status != noErr { Log.app.error("Sélection du micro impossible (\(status))") }
-    }
 
     static func inputDevices() -> [(AudioDeviceID, String)] {
         var addr = AudioObjectPropertyAddress(
@@ -226,7 +221,150 @@ final class AudioRecorder {
         return id
     }
 
+    static func name(of id: AudioDeviceID) -> String? {
+        inputDevices().first { $0.0 == id }?.1
+    }
+
     static func findInputDevice(containing s: String) -> (AudioDeviceID, String)? {
         inputDevices().first { $0.1.localizedCaseInsensitiveContains(s) }
+    }
+}
+
+/// Entrée audio directe d'un périphérique CoreAudio (unité AUHAL, entrée seule).
+/// Rend du mono à la fréquence du périphérique (moyenne des canaux).
+final class HALInput {
+    var onSamples: (([Float], Double) -> Void)?
+    private(set) var sampleRate: Double = 0
+    private(set) var channels = 0
+    private(set) var deviceLabel = ""
+
+    private var unit: AudioUnit?
+    private var bufferList: UnsafeMutableAudioBufferListPointer?
+    private var maxFrames: UInt32 = 4096
+    private let peakLock = NSLock()
+    private var _peaks: [Float] = []
+
+    var peaks: [Float] { peakLock.lock(); defer { peakLock.unlock() }; return _peaks }
+    func resetPeaks() { peakLock.lock(); _peaks = Array(repeating: 0, count: channels); peakLock.unlock() }
+
+    enum HALError: LocalizedError {
+        case status(String, OSStatus)
+        var errorDescription: String? {
+            switch self { case .status(let what, let st): return "\(what) (code \(st))" }
+        }
+    }
+
+    private func check(_ st: OSStatus, _ what: String) throws {
+        if st != noErr { throw HALError.status(what, st) }
+    }
+
+    func start(device: AudioDeviceID, label: String) throws {
+        stop()
+        var desc = AudioComponentDescription(
+            componentType: kAudioUnitType_Output, componentSubType: kAudioUnitSubType_HALOutput,
+            componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0)
+        guard let comp = AudioComponentFindNext(nil, &desc) else { throw HALError.status("Unité audio HAL absente", -1) }
+        var u: AudioUnit?
+        try check(AudioComponentInstanceNew(comp, &u), "Création de l'unité audio")
+        guard let u else { throw HALError.status("Création de l'unité audio", -1) }
+        unit = u
+        do {
+            let size4 = UInt32(MemoryLayout<UInt32>.size)
+            var one: UInt32 = 1, zero: UInt32 = 0
+            try check(AudioUnitSetProperty(u, kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Input, 1, &one, size4),
+                      "Activation de l'entrée")
+            try check(AudioUnitSetProperty(u, kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Output, 0, &zero, size4),
+                      "Désactivation de la sortie")
+            var dev = device
+            try check(AudioUnitSetProperty(u, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
+                                           &dev, UInt32(MemoryLayout<AudioDeviceID>.size)), "Choix du micro")
+
+            // Format du périphérique, puis même fréquence et canaux en Float32 non entrelacé
+            var hw = AudioStreamBasicDescription()
+            var asbdSize = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+            try check(AudioUnitGetProperty(u, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 1, &hw, &asbdSize),
+                      "Lecture du format du micro")
+            guard hw.mSampleRate > 0, hw.mChannelsPerFrame > 0 else { throw HALError.status("Format du micro invalide", -1) }
+            var client = AudioStreamBasicDescription(
+                mSampleRate: hw.mSampleRate, mFormatID: kAudioFormatLinearPCM,
+                mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked | kAudioFormatFlagIsNonInterleaved,
+                mBytesPerPacket: 4, mFramesPerPacket: 1, mBytesPerFrame: 4,
+                mChannelsPerFrame: hw.mChannelsPerFrame, mBitsPerChannel: 32, mReserved: 0)
+            try check(AudioUnitSetProperty(u, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 1, &client, asbdSize),
+                      "Format de capture")
+            sampleRate = hw.mSampleRate
+            channels = Int(hw.mChannelsPerFrame)
+            deviceLabel = label
+
+            var frames: UInt32 = 8192
+            _ = AudioUnitSetProperty(u, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0, &frames, size4)
+            var fs = size4
+            if AudioUnitGetProperty(u, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0, &frames, &fs) == noErr,
+               frames > 0 { maxFrames = max(frames, 512) }
+            let list = AudioBufferList.allocate(maximumBuffers: channels)
+            for i in 0..<channels {
+                let bytes = Int(maxFrames) * 4
+                list[i] = AudioBuffer(mNumberChannels: 1, mDataByteSize: UInt32(bytes),
+                                      mData: UnsafeMutableRawPointer.allocate(byteCount: bytes, alignment: 16))
+            }
+            bufferList = list
+            resetPeaks()
+
+            var cb = AURenderCallbackStruct(inputProc: { refCon, flags, timeStamp, bus, frames, _ in
+                let me = Unmanaged<HALInput>.fromOpaque(refCon).takeUnretainedValue()
+                return me.render(flags, timeStamp, bus, frames)
+            }, inputProcRefCon: Unmanaged.passUnretained(self).toOpaque())
+            try check(AudioUnitSetProperty(u, kAudioOutputUnitProperty_SetInputCallback, kAudioUnitScope_Global, 0,
+                                           &cb, UInt32(MemoryLayout<AURenderCallbackStruct>.size)), "Rappel de capture")
+            try check(AudioUnitInitialize(u), "Initialisation de l'unité audio")
+            try check(AudioOutputUnitStart(u), "Démarrage du micro")
+        } catch {
+            stop()
+            throw error
+        }
+    }
+
+    func stop() {
+        if let u = unit {
+            AudioOutputUnitStop(u)
+            AudioUnitUninitialize(u)
+            AudioComponentInstanceDispose(u)
+        }
+        unit = nil
+        if let list = bufferList {
+            for b in list { b.mData?.deallocate() }
+            free(list.unsafeMutablePointer)
+        }
+        bufferList = nil
+    }
+
+    private func render(_ flags: UnsafeMutablePointer<AudioUnitRenderActionFlags>,
+                        _ ts: UnsafePointer<AudioTimeStamp>, _ bus: UInt32, _ frames: UInt32) -> OSStatus {
+        guard let u = unit, let list = bufferList, frames <= maxFrames else { return noErr }
+        for i in 0..<list.count { list[i].mDataByteSize = frames * 4 }
+        let st = AudioUnitRender(u, flags, ts, bus, frames, list.unsafeMutablePointer)
+        guard st == noErr else { return st }
+        let n = Int(frames), c = list.count
+        var mono = [Float](repeating: 0, count: n)
+        var framePeaks = [Float](repeating: 0, count: c)
+        for ch in 0..<c {
+            guard let p = list[ch].mData?.assumingMemoryBound(to: Float.self) else { continue }
+            var peak: Float = 0
+            for i in 0..<n {
+                let v = p[i]
+                mono[i] += v
+                peak = max(peak, abs(v))
+            }
+            framePeaks[ch] = peak
+        }
+        if c > 1 {
+            let k = 1 / Float(c)
+            for i in 0..<n { mono[i] *= k }
+        }
+        peakLock.lock()
+        if _peaks.count == c { for ch in 0..<c { _peaks[ch] = max(_peaks[ch], framePeaks[ch]) } }
+        peakLock.unlock()
+        onSamples?(mono, sampleRate)
+        return noErr
     }
 }

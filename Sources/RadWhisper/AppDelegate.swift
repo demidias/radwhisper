@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import RadWhisperCore
 import RadWhisperEngine
 
@@ -80,6 +81,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             it.state = controller.microphoneName == name ? .on : .off
             mic.addItem(it)
         }
+        mic.addItem(.separator())
+        mic.addItem(item("Tester le micro (3 s)…", #selector(testMicrophone)))
         micItem.submenu = mic
         menu.addItem(micItem)
         // Réduction du bruit
@@ -338,6 +341,65 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func openConfig() {
         ConfigStore.installDefaultsIfNeeded()
         NSWorkspace.shared.open(ConfigStore.directory)
+    }
+
+    private var testPlayer: AVAudioPlayer?
+
+    @objc private func testMicrophone() {
+        Task { @MainActor in
+            guard let result = await controller.testMicrophone() else {
+                controller.hud.show(.info, "Terminez la dictée en cours avant le test", autoHide: 2)
+                return
+            }
+            let alert = NSAlert()
+            NSApp.activate(ignoringOtherApps: true)
+            switch result {
+            case .failure(let error):
+                alert.messageText = "Le micro n'a pas pu démarrer"
+                alert.informativeText = error.localizedDescription
+                alert.runModal()
+            case .success(let t):
+                func db(_ v: Float) -> String { v <= 0 ? "silence" : String(format: "%.0f dB", 20 * log10(v)) }
+                let peaks = t.stats.channelPeaks.enumerated().map { "canal \($0.offset + 1) : \(db($0.element))" }
+                    .joined(separator: ", ")
+                let rms = DictationController.rms(t.raw)
+                alert.messageText = t.stats.isSilent ? "Aucun son reçu du micro" : "Le micro fonctionne"
+                var info = """
+                    Micro : \(t.stats.device)
+                    Format : \(Int(t.stats.sampleRate)) Hz, \(t.stats.channels) canal(aux)
+                    Crête : \(peaks)
+                    Niveau moyen : \(db(rms))
+                    """
+                if t.stats.isSilent {
+                    info += """
+
+
+                        Le micro est ouvert mais ne transmet que du silence. Vérifiez :
+                        • que le micro n'est pas coupé (touche ou réglage du micro) ;
+                        • Réglages Système ▸ Son ▸ Entrée : le niveau bouge-t-il quand vous parlez ?
+                        • Réglages Système ▸ Confidentialité ▸ Micro : RadWhisper autorisé ;
+                        • que Philips SpeechControl / SpeechExec sont quittés.
+                        """
+                } else if rms < 0.003 {
+                    info += "\n\nNiveau très faible : rapprochez le micro ou montez le volume d'entrée (Réglages ▸ Son ▸ Entrée)."
+                }
+                alert.informativeText = info
+                alert.addButton(withTitle: "OK")
+                if !t.stats.isSilent {
+                    alert.addButton(withTitle: "Réécouter (brut)")
+                    alert.addButton(withTitle: "Réécouter (nettoyé)")
+                }
+                while true {
+                    let r = alert.runModal()
+                    let audio: [Float]
+                    if r == .alertSecondButtonReturn { audio = t.raw }
+                    else if r == .alertThirdButtonReturn { audio = t.cleaned }
+                    else { break }
+                    testPlayer = try? AVAudioPlayer(data: WAVFile.encode(audio))
+                    testPlayer?.play()
+                }
+            }
+        }
     }
 
     @objc private func selectNoise(_ sender: NSMenuItem) {

@@ -302,6 +302,11 @@ final class DictationController {
             hud.hide()
             return
         }
+        if recorder.lastStats.isSilent {
+            state = .ready
+            hud.show(.warning, "Aucun son reçu de « \(recorder.lastStats.device) » : menu ▸ Micro ▸ Tester le micro…", autoHide: 5)
+            return
+        }
         guard Self.rms(audio) >= Float(settings.stt.seuilSilence) else {
             state = .ready
             hud.show(.info, "Rien entendu", autoHide: 1.2)
@@ -461,6 +466,27 @@ final class DictationController {
         recorder.configure(deviceSubstring: name, alwaysOn: settings.audio.toujoursOuvert,
                            prerollMs: settings.audio.prerollMs)
         hud.show(.info, "Micro : \(recorder.deviceName ?? "micro par défaut du système")", autoHide: 2)
+    }
+
+    // MARK: - Test du micro
+
+    struct MicTest {
+        let stats: AudioRecorder.Stats
+        let raw: [Float]
+        let cleaned: [Float]
+    }
+
+    /// Enregistre `seconds` secondes et renvoie le diagnostic (nil si occupé).
+    func testMicrophone(seconds: Double = 3) async -> Result<MicTest, Error>? {
+        guard state != .recording, state != .processing else { return nil }
+        do { try recorder.begin() } catch { return .failure(error) }
+        hud.show(.listening, "Test du micro : parlez…")
+        hud.startLevel { [recorder] in recorder.level }
+        try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+        let cleaned = recorder.end()
+        hud.stopLevel()
+        hud.hide()
+        return .success(MicTest(stats: recorder.lastStats, raw: recorder.lastRaw, cleaned: cleaned))
     }
 
     // MARK: - Réduction du bruit
