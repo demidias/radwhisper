@@ -39,7 +39,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let stateText: String
         switch controller.state {
         case .loading: stateText = "Chargement du modèle…"
-        case .ready: stateText = "Prêt — maintenir « \(s.raccourcis.dicter) » pour dicter"
+        case .ready: stateText = controller.hotkeysActive
+            ? "Prêt — maintenir « \(s.raccourcis.dicter) » pour dicter"
+            : "Prêt — raccourci inactif : autorisez l'Accessibilité"
         case .recording: stateText = "Écoute…"
         case .processing: stateText = "Transcription…"
         case .failed(let m): stateText = "Erreur : \(m)"

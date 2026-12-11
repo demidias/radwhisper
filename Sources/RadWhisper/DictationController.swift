@@ -55,13 +55,42 @@ final class DictationController {
     private func applyRuntimeSettings() {
         let invalid = hotkeys.configure(settings.raccourcis)
         if !invalid.isEmpty { hud.show(.warning, "Raccourci(s) invalide(s) : \(invalid.joined(separator: ", "))", autoHide: 6) }
-        if !hotkeys.start() {
-            hud.show(.warning, "Autorisez RadWhisper dans Réglages ▸ Confidentialité ▸ Accessibilité, puis relancez.", autoHide: 10)
-        }
+        startHotkeysOrWaitForPermission()
         recorder.configure(deviceSubstring: settings.audio.peripherique,
                            alwaysOn: settings.audio.toujoursOuvert, prerollMs: settings.audio.prerollMs)
         startHID()
     }
+
+    /// Sans l'autorisation Accessibilité, le raccourci ne peut pas être
+    /// intercepté. Plutôt que d'exiger un redémarrage, on réessaie toutes les
+    /// 2 s jusqu'à ce que l'utilisateur l'accorde.
+    private var permissionTimer: Timer?
+
+    private func startHotkeysOrWaitForPermission() {
+        permissionTimer?.invalidate()
+        if Permissions.accessibility && hotkeys.start() {
+            hotkeysActive = true
+            return
+        }
+        hotkeysActive = false
+        Log.app.error("Accessibilité non accordée : raccourcis inactifs, nouvel essai toutes les 2 s")
+        hud.show(.warning, "Autorisez RadWhisper dans Réglages ▸ Confidentialité et sécurité ▸ Accessibilité", autoHide: 12)
+        permissionTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] t in
+            MainActor.assumeIsolated {
+                guard let self, Permissions.accessibility, self.hotkeys.start() else { return }
+                t.invalidate()
+                self.hotkeysActive = true
+                Log.app.info("Accessibilité accordée : raccourcis actifs")
+                if self.state != .loading {
+                    self.hud.show(.done, "Raccourcis actifs — maintenez « \(self.settings.raccourcis.dicter) » pour dicter", autoHide: 3)
+                }
+                self.onStateChange?()
+            }
+        }
+    }
+
+    /// Vrai quand le raccourci de dictée est opérationnel.
+    private(set) var hotkeysActive = false
 
     private func startHID() {
         hid.stop()
@@ -100,12 +129,19 @@ final class DictationController {
                     case .warmingUp:
                         text = "Préparation…"
                     }
+                    if case .downloading = p {} else { Log.app.info("Modèle : \(text, privacy: .public)") }
                     DispatchQueue.main.async { step.text = text }
                 }
                 state = .ready
-                hud.show(.done, String(format: "RadWhisper prêt (%.0f s)", Date().timeIntervalSince(t0)), autoHide: 2)
+                let secs = Date().timeIntervalSince(t0)
+                Log.app.info("Modèle prêt en \(Int(secs), privacy: .public) s")
+                hud.show(.done, hotkeysActive
+                         ? String(format: "RadWhisper prêt (%.0f s)", secs)
+                         : "Modèle prêt — autorisez encore l'Accessibilité pour le raccourci",
+                         autoHide: hotkeysActive ? 2 : 8)
             } catch {
                 state = .failed(error.localizedDescription)
+                Log.app.error("Échec du chargement du modèle : \(error.localizedDescription, privacy: .public)")
                 hud.show(.warning, "Échec du chargement : \(error.localizedDescription)", autoHide: 15)
             }
         }
