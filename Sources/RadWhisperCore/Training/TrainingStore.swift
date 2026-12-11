@@ -7,9 +7,13 @@ public struct CorpusReport: Codable, Identifiable, Equatable, Sendable {
     public var type: String
     public var texte: String
     public var dateAjout: Date
+    /// Modèle de style pour l'IA externe (mise en page à imiter). Absent = non.
+    public var modeleStyle: Bool?
 
-    public init(id: UUID = UUID(), titre: String, type: String, texte: String, dateAjout: Date = Date()) {
+    public init(id: UUID = UUID(), titre: String, type: String, texte: String, dateAjout: Date = Date(),
+                modeleStyle: Bool? = nil) {
         self.id = id
+        self.modeleStyle = modeleStyle
         self.titre = titre
         self.type = type
         self.texte = texte

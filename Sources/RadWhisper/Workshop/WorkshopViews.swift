@@ -51,7 +51,12 @@ struct CorpusTab: View {
                 List(selection: $model.selectedReportID) {
                     ForEach(model.corpus) { r in
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(r.titre).lineLimit(1)
+                            HStack(spacing: 4) {
+                                if r.modeleStyle == true {
+                                    Image(systemName: "star.fill").font(.caption2).foregroundStyle(Color.yellow)
+                                }
+                                Text(r.titre).lineLimit(1)
+                            }
                             Text("\(r.type) · \(ReadingSegmenter.segments(r.texte).count) passages")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
@@ -96,6 +101,11 @@ struct ReportEditor: View {
                 }
                 .frame(width: 160)
             }
+            Toggle(isOn: Binding(get: { report.modeleStyle == true },
+                                 set: { model.setStyleModel(report.id, $0) })) {
+                Text("Modèle de style pour l'IA (mise en page à imiter)")
+            }
+            .help("Les comptes rendus cochés (★) servent d'exemples de forme à l'IA externe : rubriques, ponctuation, mise en page. Leur contenu médical n'est jamais repris. Cochez vos propres comptes rendus, pas ceux générés par l'IA.")
             TextEditor(text: b.texte)
                 .font(.system(size: 13))
                 .border(Color.secondary.opacity(0.3))

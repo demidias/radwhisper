@@ -22,6 +22,7 @@ func usage() -> Never {
       radwhisper-cli modeles                                                          (macOS)
       radwhisper-cli ia corriger|ameliorer "<texte>"                                  (macOS, IA externe)
       radwhisper-cli ia generer <type> ["<thème>"] [nombre]                           (macOS, IA externe)
+      radwhisper-cli ia contexte "<texte>"     consignes envoyées à l'IA (sans appel réseau)
       radwhisper-cli telecharger [modèle]                                (macOS)
       radwhisper-cli llm "<texte>"                                       (macOS)
     """)
@@ -166,22 +167,31 @@ case "modeles":
 case "ia":
     guard args.count >= 3 else { usage() }
     let ctx = loadContext()
+    let perso = ConfigStore.cloudContext(settings: ctx.settings.iaExterne, lexicon: ctx.lexicon, for: args[2])
+    if args[1] == "contexte" {
+        // Affiche, sans rien envoyer, les consignes qui accompagneraient une correction
+        print("\(perso.instructions.count) consigne(s) · \(perso.vocabulary.count) terme(s) · \(perso.examples.count) modèle(s) de style\n")
+        print(CloudPrompts.system(.correct(style: ctx.settings.llm.style), context: perso))
+        exit(0)
+    }
     do {
         let client = try CloudAIClient(settings: ctx.settings.iaExterne)
         switch args[1] {
         case "corriger":
-            let o = try await client.correct(args[2], style: ctx.settings.llm.style, guarded: ctx.settings.iaExterne.gardeFous)
+            let o = try await client.correct(args[2], style: ctx.settings.llm.style, guarded: ctx.settings.iaExterne.gardeFous,
+                                             context: perso)
             print(o.accepted ? "✓ accepté" : "✗ rejeté (\(o.reason ?? "?"))")
             print(String(format: "%.2f s", o.seconds))
             let eff = ctx.settings.effective(for: nil)
             print(show(TextPipeline(lexicon: ctx.lexicon).finalize(o.text, settings: eff)))
         case "ameliorer":
-            let r = try await client.run(.improve, text: args[2])
+            let r = try await client.run(.improve, text: args[2], context: perso)
             print(String(format: "%.2f s, %d → %d jetons", r.seconds, r.inputTokens, r.outputTokens))
             print(LLMGuard.cleanOutput(r.text))
         case "generer":
             let n = args.count >= 5 ? Int(args[4]) ?? 2 : 2
-            let r = try await client.run(.generate(type: args[2], subject: args.count >= 4 ? args[3] : "", count: n))
+            let r = try await client.run(.generate(type: args[2], subject: args.count >= 4 ? args[3] : "", count: n),
+                                         context: perso)
             let reports = CloudPrompts.parseGenerated(r.text)
             print(String(format: "%d compte(s) rendu(s), %.1f s, %d → %d jetons", reports.count, r.seconds, r.inputTokens, r.outputTokens))
             for g in reports { print("── \(g.title)\n\(g.text)\n") }

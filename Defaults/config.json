@@ -108,7 +108,15 @@
     // Corriger chaque dictée (aussi dans le menu, et par profil : "ia_externe_dictee")
     "correction_dictee": false,
     // Rejette la correction si chiffres, négations ou latéralité changent
-    "garde_fous": true
+    "garde_fous": true,
+    // Personnalisation (corrections, améliorations et générations) :
+    // - consignes personnelles : menu ▸ IA externe ▸ Consignes personnelles…
+    //   (fichier consignes-ia.txt, une consigne par ligne)
+    // - vocabulaire de lexique.json envoyé comme orthographe de référence
+    "envoyer_lexique": true,
+    // - comptes rendus de l'atelier cochés « Modèle de style » (0 à 5 envoyés,
+    //   même type d'examen en priorité) : forme imitée, jamais le contenu
+    "exemples_style": 3
   },
 
   "hid": {

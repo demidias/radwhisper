@@ -95,6 +95,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             cm.addItem(each)
             cm.addItem(item("Corriger la sélection (\(s.raccourcis.corrigerSelection))", #selector(correctSelection)))
             cm.addItem(.separator())
+            // Personnalisation envoyée avec chaque demande
+            let nInstr = CloudPrompts.parseInstructions(ConfigStore.loadInstructionsText()).count
+            let nTerms = s.iaExterne.envoyerLexique ? controller.config.lexicon.terms.count : 0
+            let nModels = s.iaExterne.exemplesStyle > 0
+                ? TrainingStore(root: ConfigStore.trainingDirectory).loadCorpus().filter { $0.modeleStyle == true }.count : 0
+            cm.addItem(disabled("Personnalisation : \(nInstr) consigne(s) · \(nTerms) terme(s) · \(nModels) modèle(s) de style"))
+            cm.addItem(item("Consignes personnelles…", #selector(editInstructions)))
+            cm.addItem(item("Modèles de style (atelier ▸ Comptes rendus ▸ ★)…", #selector(openCorpus)))
+            cm.addItem(.separator())
             cm.addItem(item("Générer / améliorer des comptes rendus (atelier)…", #selector(openWorkshop)))
         }
         cm.addItem(.separator())
@@ -221,6 +230,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func openWorkshop() { workshop.show() }
+    @objc private func openCorpus() { workshop.show(tab: .corpus) }
 
     @objc private func selectMicrophone(_ sender: NSMenuItem) {
         controller.selectMicrophone(sender.representedObject as? String ?? "")
@@ -266,6 +276,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             controller.hud.show(.info, "Clé API supprimée", autoHide: 1.5)
         default:
             break
+        }
+    }
+    @objc private func editInstructions() {
+        let alert = NSAlert()
+        alert.messageText = "Consignes personnelles pour l'IA externe"
+        alert.informativeText = """
+            Une consigne par ligne (style, abréviations, mise en page…). Elles s'appliquent à la \
+            correction des dictées, à l'amélioration et à la génération de comptes rendus. \
+            Les lignes commençant par # sont ignorées. Les règles de sécurité (ne rien ajouter, \
+            ne rien retirer) restent prioritaires.
+            """
+        let scroll = NSTextView.scrollableTextView()
+        scroll.frame = NSRect(x: 0, y: 0, width: 480, height: 220)
+        scroll.borderType = .bezelBorder
+        let tv = scroll.documentView as! NSTextView
+        tv.font = .systemFont(ofSize: 13)
+        tv.isRichText = false
+        tv.isAutomaticQuoteSubstitutionEnabled = false
+        tv.isAutomaticDashSubstitutionEnabled = false
+        tv.string = ConfigStore.loadInstructionsText()
+        alert.accessoryView = scroll
+        alert.addButton(withTitle: "Enregistrer")
+        alert.addButton(withTitle: "Annuler")
+        NSApp.activate(ignoringOtherApps: true)
+        alert.window.initialFirstResponder = tv
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        do {
+            try ConfigStore.saveInstructionsText(tv.string)
+            let n = CloudPrompts.parseInstructions(tv.string).count
+            controller.hud.show(.done, "\(n) consigne(s) enregistrée(s)", autoHide: 1.5)
+        } catch {
+            controller.hud.show(.warning, "Enregistrement impossible : \(error.localizedDescription)", autoHide: 3)
         }
     }
     @objc private func openTraining() { workshop.show(tab: .training) }

@@ -322,6 +322,23 @@ final class WorkshopModel: ObservableObject {
     /// Texte d'origine des comptes rendus améliorés (pour revenir en arrière)
     @Published private(set) var originals: [UUID: String] = [:]
 
+    /// Consignes, vocabulaire et modèles de style (le compte rendu traité est exclu des modèles).
+    private func cloudContext(for text: String) -> CloudPrompts.Context {
+        let ia = controller.settings.iaExterne
+        var ctx = ConfigStore.cloudContext(settings: ia, lexicon: controller.config.lexicon, for: text)
+        let others = corpus.filter { $0.texte != text }
+        ctx.examples = CloudPrompts.selectExamples(from: others, for: text, count: ia.exemplesStyle)
+        return ctx
+    }
+
+    var styleModelCount: Int { corpus.filter { $0.modeleStyle == true }.count }
+
+    func setStyleModel(_ id: UUID, _ on: Bool) {
+        guard var r = corpus.first(where: { $0.id == id }) else { return }
+        r.modeleStyle = on ? true : nil
+        updateReport(r)
+    }
+
     private func cloudClient() -> CloudAIClient? {
         do {
             return try CloudAIClient(settings: controller.settings.iaExterne)
@@ -366,7 +383,8 @@ final class WorkshopModel: ObservableObject {
         Task {
             defer { aiBusy = false }
             do {
-                let r = try await client.run(.generate(type: type, subject: theme, count: count))
+                let ctx = self.cloudContext(for: type)
+                let r = try await client.run(.generate(type: type, subject: theme, count: count), context: ctx)
                 let reports = CloudPrompts.parseGenerated(r.text)
                 guard !reports.isEmpty else { message = "Aucun compte rendu exploitable dans la réponse"; return }
                 for g in reports.reversed() {
@@ -391,7 +409,8 @@ final class WorkshopModel: ObservableObject {
         Task {
             defer { aiBusy = false }
             do {
-                let r = try await client.run(.improve, text: original)
+                let ctx = self.cloudContext(for: original)
+                let r = try await client.run(.improve, text: original, context: ctx)
                 var improved = LLMGuard.cleanOutput(r.text).replacingOccurrences(of: "**", with: "")
                 improved = Typography.fixSpacing(improved, highSpace: controller.settings.effective(for: nil).highSpace)
                 guard var current = corpus.first(where: { $0.id == id }) else { return }

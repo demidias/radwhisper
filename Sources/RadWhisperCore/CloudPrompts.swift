@@ -15,6 +15,26 @@ public enum CloudPrompts {
 
     public static let reportSeparator = "=====FIN====="
 
+    /// Personnalisation envoyée avec chaque demande : consignes du médecin,
+    /// vocabulaire du lexique et comptes rendus modèles (forme uniquement).
+    public struct Context: Sendable, Equatable {
+        public var instructions: [String]
+        public var vocabulary: [String]
+        public var examples: [String]
+        public init(instructions: [String] = [], vocabulary: [String] = [], examples: [String] = []) {
+            self.instructions = instructions
+            self.vocabulary = vocabulary
+            self.examples = examples
+        }
+        public static let none = Context()
+        public var isEmpty: Bool { instructions.isEmpty && vocabulary.isEmpty && examples.isEmpty }
+    }
+
+    /// Limites : le contexte est renvoyé à chaque appel (latence, coût).
+    public static let maxVocabulary = 400
+    public static let maxExampleCharacters = 3000
+    public static let maxExamples = 5
+
     private static let facts = """
         Règles absolues :
         - conserve STRICTEMENT toutes les informations médicales : chaque constatation, chaque chiffre, \
@@ -26,7 +46,40 @@ public enum CloudPrompts {
         (pas de **, pas de #).
         """
 
-    public static func system(_ task: Task) -> String {
+    public static func system(_ task: Task, context: Context = .none) -> String {
+        base(task) + personalization(task, context)
+    }
+
+    static func personalization(_ task: Task, _ c: Context) -> String {
+        var p = ""
+        if !c.instructions.isEmpty {
+            p += "\n\nConsignes personnelles du médecin (à appliquer, sauf si elles contredisent les règles absolues) :\n"
+            p += c.instructions.map { "- " + $0 }.joined(separator: "\n")
+        }
+        if !c.vocabulary.isEmpty {
+            p += "\n\nVocabulaire du médecin (orthographe et casse de référence ; un mot entendu proche "
+            p += "désigne très probablement l'un de ces termes) :\n"
+            p += c.vocabulary.prefix(maxVocabulary).joined(separator: " ; ")
+        }
+        if !c.examples.isEmpty {
+            switch task {
+            case .generate:
+                p += "\n\nComptes rendus rédigés par le médecin, à imiter pour le style, la structure, "
+                p += "la longueur et la mise en page (invente un contenu différent) :"
+            default:
+                p += "\n\nComptes rendus rédigés par le médecin : modèles de FORME uniquement (style, "
+                p += "titres et ordre des rubriques, ponctuation, majuscules, mise en page). "
+                p += "N'en reprends JAMAIS le contenu médical : aucune constatation, mesure ou conclusion "
+                p += "des modèles ne doit apparaître dans ta réponse."
+            }
+            for (i, e) in c.examples.prefix(maxExamples).enumerated() {
+                p += "\n\n<modele_\(i + 1)>\n\(e)\n</modele_\(i + 1)>"
+            }
+        }
+        return p
+    }
+
+    static func base(_ task: Task) -> String {
         switch task {
         case .correct(let style):
             var p = """
@@ -72,6 +125,51 @@ public enum CloudPrompts {
                 - Aucun texte avant le premier compte rendu ni après le dernier ; pas de Markdown.
                 """
         }
+    }
+
+    /// Consignes personnelles (consignes-ia.txt) : une par ligne ; lignes vides
+    /// et commentaires « # » ignorés, puces « - » / « • » retirées.
+    public static func parseInstructions(_ text: String) -> [String] {
+        text.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !$0.hasPrefix("#") }
+            .map { line in
+                var l = Substring(line)
+                while let f = l.first, "-•*".contains(f) { l = l.dropFirst() }
+                return l.trimmingCharacters(in: .whitespaces)
+            }
+            .filter { !$0.isEmpty }
+    }
+
+    /// Choisit les comptes rendus modèles : ceux marqués « modèle de style »,
+    /// du même type d'examen que le texte d'abord, puis les plus récents.
+    public static func selectExamples(from reports: [CorpusReport], for text: String, count: Int) -> [String] {
+        let n = max(0, min(maxExamples, count))
+        guard n > 0 else { return [] }
+        let type = CorpusReport.guessType(title: "", text: text)
+        let candidates = reports.filter {
+            $0.modeleStyle == true && !$0.texte.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        let sorted = candidates.sorted { a, b in
+            let sa = (type != "Autre" && a.type == type) ? 1 : 0
+            let sb = (type != "Autre" && b.type == type) ? 1 : 0
+            return sa != sb ? sa > sb : a.dateAjout > b.dateAjout
+        }
+        return sorted.prefix(n).map { r in
+            var body = r.texte.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !r.titre.isEmpty, !body.lowercased().hasPrefix(r.titre.lowercased()) { body = r.titre + "\n" + body }
+            return truncate(body, to: maxExampleCharacters)
+        }
+    }
+
+    /// Coupe à la dernière fin de ligne avant la limite.
+    static func truncate(_ s: String, to limit: Int) -> String {
+        guard s.count > limit else { return s }
+        let head = String(s.prefix(limit))
+        if let nl = head.lastIndex(of: "\n"), head.distance(from: head.startIndex, to: nl) > limit / 2 {
+            return String(head[..<nl])
+        }
+        return head
     }
 
     public static func user(_ task: Task, text: String) -> String {

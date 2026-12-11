@@ -51,3 +51,64 @@ struct CloudTests {
         expect(CloudPrompts.system(.generate(type: "IRM", subject: "", count: 1)).contains(CloudPrompts.reportSeparator))
     }
 }
+
+struct CloudContextTests {
+    func consignesPersonnelles() {
+        let txt = """
+        # commentaire
+        - Écrire TDM et non scanner.
+
+        • Conclusion en liste numérotée
+        Pas de majuscules aux rubriques
+        """
+        expect(CloudPrompts.parseInstructions(txt) == [
+            "Écrire TDM et non scanner.", "Conclusion en liste numérotée", "Pas de majuscules aux rubriques",
+        ])
+        expect(CloudPrompts.parseInstructions("# rien\n\n").isEmpty)
+    }
+
+    func choixModeles() {
+        let old = Date(timeIntervalSince1970: 0)
+        let reports = [
+            CorpusReport(titre: "IRM genou", type: "IRM", texte: "IRM du genou droit.\nRésultats : normal.", dateAjout: Date(), modeleStyle: true),
+            CorpusReport(titre: "Scanner TAP", type: "Scanner", texte: "Scanner thoraco-abdomino-pelvien.\nConclusion : normal.", dateAjout: old, modeleStyle: true),
+            CorpusReport(titre: "Non coché", type: "Scanner", texte: "Scanner cérébral.", dateAjout: Date()),
+            CorpusReport(titre: "Vide", type: "Scanner", texte: "  ", modeleStyle: true),
+        ]
+        let ex = CloudPrompts.selectExamples(from: reports, for: "scanner abdominal le foie est normal", count: 3)
+        expect(ex.count == 2)
+        expect(ex.first?.hasPrefix("Scanner TAP") == true)       // même type en priorité, titre ajouté
+        expect(CloudPrompts.selectExamples(from: reports, for: "x", count: 0).isEmpty)
+        expect(CloudPrompts.selectExamples(from: reports, for: "x", count: 9).count == 2)
+        let long = String(repeating: "ligne de compte rendu\n", count: 400)
+        expect(CloudPrompts.truncate(long, to: CloudPrompts.maxExampleCharacters).count <= CloudPrompts.maxExampleCharacters)
+    }
+
+    func consignesSysteme() {
+        let ctx = CloudPrompts.Context(instructions: ["Écrire TDM"], vocabulary: ["BI-RADS", "hépatomégalie"],
+                                       examples: ["Scanner\nRésultats : RAS."])
+        let sys = CloudPrompts.system(.correct(style: "compte_rendu"), context: ctx)
+        expect(sys.contains("- Écrire TDM"))
+        expect(sys.contains("BI-RADS ; hépatomégalie"))
+        expect(sys.contains("<modele_1>") && sys.contains("N'en reprends JAMAIS le contenu"))
+        expect(sys.hasPrefix(CloudPrompts.system(.correct(style: "compte_rendu"))))
+        expect(CloudPrompts.system(.improve) == CloudPrompts.system(.improve, context: .none))
+        expect(CloudPrompts.system(.generate(type: "IRM", subject: "", count: 1), context: ctx).contains("invente un contenu différent"))
+    }
+
+    func lexiqueTermes() throws {
+        let lex = try Lexicon(jsonData: Data(#"{"vocabulaire":["BI-RADS","Doppler"],"remplacements":{"bi rads":"BI-RADS","per os":"per os"}}"#.utf8))
+        expect(lex.terms == ["BI-RADS", "Doppler", "per os"])
+    }
+
+    func reglagesPersonnalisation() throws {
+        let d = AppSettings()
+        expect(d.iaExterne.envoyerLexique && d.iaExterne.exemplesStyle == 3)
+        let s = try AppSettings.load(jsonc: #"{ "ia_externe": { "envoyer_lexique": false, "exemples_style": 0 } }"#)
+        expect(!s.iaExterne.envoyerLexique && s.iaExterne.exemplesStyle == 0)
+        // Compte rendu existant (sans le champ) : se relit sans erreur
+        let json = #"[{"id":"9B1DEB4D-3B7D-4BAD-9BDD-2B0D7B3DCB6D","titre":"a","type":"IRM","texte":"b","dateAjout":0}]"#
+        let r = try JSONDecoder().decode([CorpusReport].self, from: Data(json.utf8))
+        expect(r.first?.modeleStyle == nil)
+    }
+}

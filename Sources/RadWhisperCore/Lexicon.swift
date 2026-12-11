@@ -20,6 +20,9 @@ public struct Lexicon: Sendable {
     }
 
     public let vocabulary: [String]
+    /// Termes de référence (vocabulaire + formes correctes des remplacements),
+    /// sans doublon, pour l'IA externe.
+    public let terms: [String]
     private let rules: [(Rx, String)]
     /// Mots dont la casse ne doit pas être modifiée (acronymes, noms propres).
     public let protectedWords: Set<String>
@@ -28,6 +31,11 @@ public struct Lexicon: Sendable {
 
     public init(vocabulary: [String], replacements: [String: String], regex: [RegexRule]) {
         self.vocabulary = vocabulary
+        var seen = Set<String>()
+        self.terms = (vocabulary + replacements.values.sorted()).filter {
+            let k = $0.trimmingCharacters(in: .whitespaces).lowercased()
+            return !k.isEmpty && seen.insert(k).inserted
+        }
         var pairs: [(String, String)] = replacements.map { ($0.key, $0.value) }
         // Casse imposée pour les termes du vocabulaire qui contiennent une majuscule
         for term in vocabulary where term.contains(where: { $0.isUppercase }) {

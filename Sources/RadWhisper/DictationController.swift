@@ -339,7 +339,8 @@ final class DictationController {
             hud.show(.refining, "Correction par l'IA externe…")
             do {
                 let client = try CloudAIClient(settings: s.iaExterne)
-                let out = try await client.correct(text, style: eff.style, guarded: s.iaExterne.gardeFous)
+                let ctx = ConfigStore.cloudContext(settings: s.iaExterne, lexicon: config.lexicon, for: text)
+                let out = try await client.correct(text, style: eff.style, guarded: s.iaExterne.gardeFous, context: ctx)
                 if out.accepted {
                     text = pipeline.finalize(out.text, settings: eff)
                     cloudDone = true
@@ -479,7 +480,8 @@ final class DictationController {
             do {
                 let eff = settings.effective(for: target?.bundleIdentifier)
                 let client = try CloudAIClient(settings: settings.iaExterne)
-                let out = try await client.correct(selected, style: eff.style, guarded: settings.iaExterne.gardeFous)
+                let ctx = ConfigStore.cloudContext(settings: settings.iaExterne, lexicon: config.lexicon, for: selected)
+                let out = try await client.correct(selected, style: eff.style, guarded: settings.iaExterne.gardeFous, context: ctx)
                 guard out.accepted else {
                     hud.show(.warning, "Correction ignorée : \(out.reason ?? "?")", autoHide: 3)
                     return

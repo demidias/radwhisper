@@ -78,6 +78,40 @@ public enum ConfigStore {
         directory.appendingPathComponent("entrainement", isDirectory: true)
     }
 
+    // MARK: IA externe : consignes personnelles et contexte
+
+    public static var instructionsURL: URL { directory.appendingPathComponent("consignes-ia.txt") }
+
+    public static let instructionsTemplate = """
+        # Consignes personnelles pour l'IA externe : une par ligne.
+        # Les lignes commençant par # sont ignorées. Exemples :
+        # Écrire « TDM » et non « scanner ».
+        # Conclusion en liste numérotée.
+        # Rubriques en majuscules : INDICATION, TECHNIQUE, RÉSULTATS, CONCLUSION.
+
+        """
+
+    public static func loadInstructionsText() -> String {
+        (try? String(contentsOf: instructionsURL, encoding: .utf8)) ?? instructionsTemplate
+    }
+
+    public static func saveInstructionsText(_ text: String) throws {
+        installDefaultsIfNeeded()
+        try text.write(to: instructionsURL, atomically: true, encoding: .utf8)
+    }
+
+    /// Contexte personnel envoyé à l'IA externe pour un texte donné.
+    public static func cloudContext(settings: AppSettings.IAExterne, lexicon: Lexicon, for text: String) -> CloudPrompts.Context {
+        let instructions = CloudPrompts.parseInstructions(loadInstructionsText())
+        let vocabulary = settings.envoyerLexique ? lexicon.terms : []
+        var examples: [String] = []
+        if settings.exemplesStyle > 0 {
+            let corpus = TrainingStore(root: trainingDirectory).loadCorpus()
+            examples = CloudPrompts.selectExamples(from: corpus, for: text, count: settings.exemplesStyle)
+        }
+        return CloudPrompts.Context(instructions: instructions, vocabulary: vocabulary, examples: examples)
+    }
+
     /// Ajoute (ou remplace) une entrée « remplacements » de lexique.json.
     public static func addReplacement(from: String, to: String) throws {
         installDefaultsIfNeeded()

@@ -106,9 +106,9 @@ public struct CloudAIClient: Sendable {
         public let outputTokens: Int
     }
 
-    public func run(_ task: CloudPrompts.Task, text: String = "") async throws -> Reply {
+    public func run(_ task: CloudPrompts.Task, text: String = "", context: CloudPrompts.Context = .none) async throws -> Reply {
         let p = CloudPrompts.parameters(task, inputLength: text.count)
-        return try await complete(system: CloudPrompts.system(task), user: CloudPrompts.user(task, text: text),
+        return try await complete(system: CloudPrompts.system(task, context: context), user: CloudPrompts.user(task, text: text),
                                   maxTokens: p.maxTokens, effort: p.effort, thinking: p.thinking)
     }
 
@@ -122,7 +122,9 @@ public struct CloudAIClient: Sendable {
         let body: [String: Any] = [
             "model": model,
             "max_tokens": maxTokens,
-            "system": system,
+            // Consignes + contexte identiques d'un appel à l'autre : mis en cache
+            // côté API (ignoré tant que le préfixe est trop court pour être caché).
+            "system": [["type": "text", "text": system, "cache_control": ["type": "ephemeral"]]],
             "messages": [["role": "user", "content": user]],
             // Réflexion désactivable sur Haiku (effort ≤ high) ; sinon effort bas seulement
             "thinking": (!thinking && model.contains("haiku")) ? ["type": "disabled"] : ["type": "adaptive"],
@@ -155,8 +157,9 @@ public struct CloudAIClient: Sendable {
     }
 
     /// Correction + mise en forme d'un texte dicté, avec garde-fous.
-    public func correct(_ text: String, style: String, guarded: Bool) async throws -> TextRefiner.Outcome {
-        let r = try await run(.correct(style: style), text: text)
+    public func correct(_ text: String, style: String, guarded: Bool,
+                        context: CloudPrompts.Context = .none) async throws -> TextRefiner.Outcome {
+        let r = try await run(.correct(style: style), text: text, context: context)
         let cleaned = LLMGuard.cleanOutput(r.text).replacingOccurrences(of: "**", with: "")
         if guarded {
             let v = LLMGuard.validateFacts(original: text, candidate: cleaned)

@@ -185,6 +185,12 @@ Pour la génération et l'amélioration de comptes rendus, et la correction de t
 3. **Corriger la sélection** (`ctrl+alt+c`, ou menu ▸ IA externe) : dans n'importe quelle application, sélectionnez un texte dicté ; il est corrigé, mis en forme et remplacé.
 4. **Corriger chaque dictée** (menu ▸ IA externe, désactivé par défaut ; aussi `correction_dictee` dans la config, ou `ia_externe_dictee` dans un profil) : la sortie de Whisper passe par l'IA avant d'être collée (+0,5 à 2 s).
 
+**Personnalisation** (envoyée avec chaque demande : correction, amélioration, génération) :
+- **Consignes personnelles** : menu ▸ IA externe ▸ **Consignes personnelles…**, une par ligne (ex. « Écrire TDM et non scanner », « Conclusion en liste numérotée »). Elles sont enregistrées dans `consignes-ia.txt`.
+- **Vocabulaire** : les termes de `lexique.json` (vocabulaire et formes corrigées) servent d'orthographe de référence (`envoyer_lexique`).
+- **Modèles de style** : dans l'atelier, cochez **« Modèle de style pour l'IA »** (★) sur quelques-uns de **vos** comptes rendus. Jusqu'à `exemples_style` (3 par défaut, maximum 5) sont envoyés, du même type d'examen en priorité. L'IA en imite la forme (rubriques, ponctuation, mise en page), jamais le contenu.
+- `radwhisper-cli ia contexte "texte"` affiche exactement ce qui serait envoyé, sans appel réseau.
+
 Garde-fous : si les chiffres, la latéralité ou les négations diffèrent du texte d'origine, la correction est refusée et le texte d'origine est conservé. Pour les comptes rendus améliorés dans l'atelier, le texte est remplacé, mais un avertissement s'affiche. **Seul le texte des actions demandées est envoyé, jamais l'audio.** Avec `"ia_externe": { "actif": false }`, aucune connexion externe n'est possible.
 
 ## 7. Outil en ligne de commande (diagnostic)
@@ -195,6 +201,7 @@ Garde-fous : si les chiffres, la latéralité ou les négations diffèrent du te
 | `dist/radwhisper-cli telecharger` | pré-téléchargement du modèle |
 | `dist/radwhisper-cli llm "texte"` | test du niveau 2 |
 | `dist/radwhisper-cli ia corriger "texte"` · `ia generer IRM "genou" 2` | IA externe (clé : Trousseau ou `ANTHROPIC_API_KEY`) |
+| `dist/radwhisper-cli ia contexte "texte"` | Affiche les consignes personnalisées qui seraient envoyées (aucun appel) |
 | `dist/radwhisper-cli modeles` | modèles personnalisés et modèle actif |
 | `dist/radwhisper-cli echantillon audio.wav "texte"` | ajout d'un exemple d'entraînement |
 
@@ -219,6 +226,6 @@ Choix d'architecture : voir [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 ## 9. Confidentialité
 - La transcription et le post-traitement se font sur la machine. Le seul accès réseau est le **téléchargement initial du modèle** (Hugging Face), à désactiver ensuite avec `hors_ligne`.
 - Le LLM local (niveau 2) n'est joignable qu'en boucle locale.
-- L'IA externe (section 6 bis) n'est appelée que sur votre action ou si vous activez la correction de chaque dictée ; seul du texte est envoyé.
+- L'IA externe (section 6 bis) n'est appelée que sur votre action ou si vous activez la correction de chaque dictée ; seul du texte est envoyé : le texte à traiter, vos consignes, votre vocabulaire et les comptes rendus que vous avez cochés comme modèles de style.
 - Le texte dicté n'est **jamais journalisé** (`journaliser_texte` est à `false` par défaut), et l'historique reste en mémoire.
 - L'audio des dictées n'est jamais écrit sur disque. Seuls les exemples que vous validez dans l'atelier sont conservés, dans `entrainement/` (exclu des sauvegardes Time Machine), et restent sur le Mac.

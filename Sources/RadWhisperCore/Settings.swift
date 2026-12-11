@@ -117,9 +117,13 @@ public struct AppSettings: Codable, Sendable, Equatable {
         /// Corriger chaque dictée par l'IA externe (aussi réglable dans le menu et par profil)
         public var correctionDictee = false
         public var gardeFous = true
+        /// Envoyer le vocabulaire du lexique (termes de référence)
+        public var envoyerLexique = true
+        /// Nombre de comptes rendus « modèles de style » envoyés (0 à 5)
+        public var exemplesStyle = 3
         enum CodingKeys: String, CodingKey {
             case actif, url, modele, delaiS = "delai_s", correctionDictee = "correction_dictee"
-            case gardeFous = "garde_fous"
+            case gardeFous = "garde_fous", envoyerLexique = "envoyer_lexique", exemplesStyle = "exemples_style"
         }
     }
 

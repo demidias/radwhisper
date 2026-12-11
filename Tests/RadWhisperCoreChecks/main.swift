@@ -55,6 +55,11 @@ func runAll() {
     run("CloudTests.gardeFousFaits") { CloudTests().gardeFousFaits() }
     run("CloudTests.reglages") { try CloudTests().reglages() }
     run("CloudTests.consignes") { CloudTests().consignes() }
+    run("CloudContext.consignesPersonnelles") { CloudContextTests().consignesPersonnelles() }
+    run("CloudContext.choixModeles") { CloudContextTests().choixModeles() }
+    run("CloudContext.consignesSysteme") { CloudContextTests().consignesSysteme() }
+    run("CloudContext.lexiqueTermes") { try CloudContextTests().lexiqueTermes() }
+    run("CloudContext.reglagesPersonnalisation") { try CloudContextTests().reglagesPersonnalisation() }
     run("TrainingTests.formeDitePonctuation") { TrainingTests().formeDitePonctuation() }
     run("TrainingTests.formeDiteAllerRetour") { TrainingTests().formeDiteAllerRetour() }
     run("TrainingTests.formeDiteNaturelle") { TrainingTests().formeDiteNaturelle() }
