@@ -176,6 +176,17 @@ Au premier entraînement, un environnement Python isolé (~4 Go : Python 3.11, P
 
 En ligne de commande : `training/run.sh` (options : `--help`), `radwhisper-cli modeles`, `radwhisper-cli fichier audio.wav --modele perso-…`.
 
+## 6 bis. IA externe (Claude) — à la demande
+Pour la génération et l'amélioration de comptes rendus, et la correction de texte, RadWhisper peut appeler l'API Claude d'Anthropic (modèle par défaut `claude-haiku-5-5`, réglable dans `config.json` ▸ `ia_externe`).
+1. **Clé API** : créer une clé sur console.anthropic.com, puis **menu ▸ IA externe ▸ Clé API…**. Elle est rangée dans le Trousseau macOS.
+2. **Atelier ▸ Comptes rendus** :
+   - **Générer (IA)…** : comptes rendus fictifs (type, thème, nombre) à lire en lecture guidée ;
+   - **Améliorer et mettre en page (IA)** : réécrit le compte rendu sélectionné ; **Revenir à l'original** reste possible.
+3. **Corriger la sélection** (`ctrl+alt+c`, ou menu ▸ IA externe) : dans n'importe quelle application, sélectionnez un texte dicté ; il est corrigé, mis en forme et remplacé.
+4. **Corriger chaque dictée** (menu ▸ IA externe, désactivé par défaut ; aussi `correction_dictee` dans la config, ou `ia_externe_dictee` dans un profil) : la sortie de Whisper passe par l'IA avant d'être collée (+0,5 à 2 s).
+
+Garde-fous : si les chiffres, la latéralité ou les négations diffèrent du texte d'origine, la correction est refusée et le texte d'origine est conservé. Pour les comptes rendus améliorés dans l'atelier, le texte est remplacé, mais un avertissement s'affiche. **Seul le texte des actions demandées est envoyé, jamais l'audio.** Avec `"ia_externe": { "actif": false }`, aucune connexion externe n'est possible.
+
 ## 7. Outil en ligne de commande (diagnostic)
 | Commande | Rôle |
 |---|---|
@@ -183,6 +194,7 @@ En ligne de commande : `training/run.sh` (options : `--help`), `radwhisper-cli m
 | `dist/radwhisper-cli fichier dictee.m4a --repeter 3` | transcription d'un fichier et mesure de latence |
 | `dist/radwhisper-cli telecharger` | pré-téléchargement du modèle |
 | `dist/radwhisper-cli llm "texte"` | test du niveau 2 |
+| `dist/radwhisper-cli ia corriger "texte"` · `ia generer IRM "genou" 2` | IA externe (clé : Trousseau ou `ANTHROPIC_API_KEY`) |
 | `dist/radwhisper-cli modeles` | modèles personnalisés et modèle actif |
 | `dist/radwhisper-cli echantillon audio.wav "texte"` | ajout d'un exemple d'entraînement |
 
@@ -206,6 +218,7 @@ Choix d'architecture : voir [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## 9. Confidentialité
 - La transcription et le post-traitement se font sur la machine. Le seul accès réseau est le **téléchargement initial du modèle** (Hugging Face), à désactiver ensuite avec `hors_ligne`.
-- Le LLM n'est joignable qu'en boucle locale.
+- Le LLM local (niveau 2) n'est joignable qu'en boucle locale.
+- L'IA externe (section 6 bis) n'est appelée que sur votre action ou si vous activez la correction de chaque dictée ; seul du texte est envoyé.
 - Le texte dicté n'est **jamais journalisé** (`journaliser_texte` est à `false` par défaut), et l'historique reste en mémoire.
 - L'audio des dictées n'est jamais écrit sur disque. Seuls les exemples que vous validez dans l'atelier sont conservés, dans `entrainement/` (exclu des sauvegardes Time Machine), et restent sur le Mac.

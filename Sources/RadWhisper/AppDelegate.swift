@@ -65,6 +65,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let llm = item("Mise en forme par LLM local (niveau 2)", #selector(toggleLLM))
         llm.state = controller.llmActive ? .on : .off
         menu.addItem(llm)
+        // IA externe (API Claude) : uniquement à la demande
+        let cloudItem = NSMenuItem(title: "IA externe (Claude)", action: nil, keyEquivalent: "")
+        let cm = NSMenu()
+        if !s.iaExterne.actif {
+            cm.addItem(disabled("Désactivée dans config.json (ia_externe.actif)"))
+        } else {
+            cm.addItem(disabled(APIKeyStore.isConfigured ? "Clé API configurée · \(s.iaExterne.modele)" : "Aucune clé API"))
+            let each = item("Corriger et mettre en forme chaque dictée", #selector(toggleCloudDictation))
+            each.state = controller.cloudDictationActive ? .on : .off
+            cm.addItem(each)
+            cm.addItem(item("Corriger la sélection (\(s.raccourcis.corrigerSelection))", #selector(correctSelection)))
+            cm.addItem(.separator())
+            cm.addItem(item("Générer / améliorer des comptes rendus (atelier)…", #selector(openWorkshop)))
+        }
+        cm.addItem(.separator())
+        cm.addItem(item("Clé API…", #selector(editAPIKey)))
+        cloudItem.submenu = cm
+        menu.addItem(cloudItem)
+
         let toggle = item("Mode bascule (au lieu de maintenir)", #selector(showModeHelp))
         toggle.state = s.raccourcis.mode == "bascule" ? .on : .off
         menu.addItem(toggle)
@@ -184,6 +203,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func openWorkshop() { workshop.show() }
+
+    @objc private func toggleCloudDictation() {
+        let on = !controller.cloudDictationActive
+        controller.cloudOverride = on
+        controller.hud.show(.info, on ? "Chaque dictée sera corrigée par l'IA externe (texte envoyé à l'API)"
+                                      : "Correction par l'IA externe désactivée", autoHide: 2.5)
+    }
+
+    @objc private func correctSelection() {
+        // Laisse le menu se fermer et l'application précédente reprendre le focus
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(250)) { self.controller.correctSelection() }
+    }
+
+    @objc private func editAPIKey() {
+        let alert = NSAlert()
+        alert.messageText = "Clé API de l'IA externe (Anthropic)"
+        alert.informativeText = """
+            Créez une clé sur console.anthropic.com (rubrique API Keys). Elle est rangée dans le \
+            Trousseau macOS, jamais dans les fichiers de configuration.
+            Seul le texte des actions que vous demandez est envoyé ; l'audio ne l'est jamais.
+            """
+        let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 340, height: 24))
+        field.placeholderString = APIKeyStore.isConfigured ? "•••••• (clé enregistrée)" : "sk-ant-…"
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Enregistrer")
+        alert.addButton(withTitle: "Annuler")
+        if APIKeyStore.isConfigured { alert.addButton(withTitle: "Supprimer la clé") }
+        NSApp.activate(ignoringOtherApps: true)
+        alert.window.initialFirstResponder = field
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            if APIKeyStore.save(field.stringValue) {
+                controller.hud.show(.done, "Clé API enregistrée", autoHide: 1.5)
+            } else if !field.stringValue.isEmpty {
+                controller.hud.show(.warning, "Impossible d'enregistrer la clé dans le Trousseau", autoHide: 3)
+            }
+        case .alertThirdButtonReturn:
+            APIKeyStore.delete()
+            controller.hud.show(.info, "Clé API supprimée", autoHide: 1.5)
+        default:
+            break
+        }
+    }
     @objc private func openTraining() { workshop.show(tab: .training) }
     @objc private func selectModel(_ sender: NSMenuItem) {
         controller.selectModel(sender.representedObject as? String)

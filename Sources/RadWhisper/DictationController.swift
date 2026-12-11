@@ -210,6 +210,8 @@ final class DictationController {
             if !AccessibilityBridge.selectField(forward: false) { hud.show(.info, "Aucun champ [...] accessible ici", autoHide: 1.5) }
         case .repaste:
             repasteLast()
+        case .correctSelection:
+            correctSelection()
         }
     }
 
@@ -331,8 +333,26 @@ final class DictationController {
             return
         }
 
-        // 3. Niveau 2 (optionnel)
-        if eff.llmEnabled {
+        // 3a. IA externe (si demandé : menu, config ou profil)
+        var cloudDone = false
+        if s.iaExterne.actif && (cloudOverride ?? eff.cloudEnabled) {
+            hud.show(.refining, "Correction par l'IA externe…")
+            do {
+                let client = try CloudAIClient(settings: s.iaExterne)
+                let out = try await client.correct(text, style: eff.style, guarded: s.iaExterne.gardeFous)
+                if out.accepted {
+                    text = pipeline.finalize(out.text, settings: eff)
+                    cloudDone = true
+                } else {
+                    hud.show(.warning, "Correction IA ignorée : \(out.reason ?? "?")", autoHide: 2)
+                }
+            } catch {
+                hud.show(.warning, "IA externe : \(error.localizedDescription)", autoHide: 3)
+            }
+        }
+
+        // 3b. Niveau 2 local (optionnel)
+        if eff.llmEnabled && !cloudDone {
             hud.show(.refining, "Mise en forme…")
             do {
                 let r = try TextRefiner(urlString: s.llm.url, model: s.llm.modele, timeout: s.llm.timeoutS)
@@ -385,6 +405,67 @@ final class DictationController {
             DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(150)) {
                 let limit = startLocation.map { NSRange(location: $0, length: length) }
                 AccessibilityBridge.selectField(forward: true, limitTo: limit)
+            }
+        }
+    }
+
+    // MARK: - IA externe
+
+    /// Correction de chaque dictée choisie dans le menu (nil = config.json / profil).
+    var cloudOverride: Bool? {
+        get { UserDefaults.standard.object(forKey: "ia.dictee") as? Bool }
+        set {
+            if let v = newValue { UserDefaults.standard.set(v, forKey: "ia.dictee") }
+            else { UserDefaults.standard.removeObject(forKey: "ia.dictee") }
+        }
+    }
+
+    var cloudDictationActive: Bool {
+        settings.iaExterne.actif && (cloudOverride ?? settings.iaExterne.correctionDictee)
+    }
+
+    /// Corrige et met en forme le texte sélectionné dans l'application au
+    /// premier plan, puis le remplace.
+    func correctSelection() {
+        guard state == .ready else { return }
+        guard settings.iaExterne.actif else {
+            hud.show(.warning, "IA externe désactivée dans config.json", autoHide: 3)
+            return
+        }
+        let target = NSWorkspace.shared.frontmostApplication
+        state = .processing
+        Task {
+            defer { state = .ready }
+            // Laisse relâcher les touches du raccourci avant un éventuel Cmd+C
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            var selected = AccessibilityBridge.selectedText() ?? ""
+            if selected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                selected = await injector.copySelection() ?? ""
+            }
+            guard !selected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                hud.show(.info, "Sélectionnez d'abord le texte à corriger", autoHide: 2)
+                return
+            }
+            hud.show(.refining, "Correction de la sélection par l'IA externe…")
+            do {
+                let eff = settings.effective(for: target?.bundleIdentifier)
+                let client = try CloudAIClient(settings: settings.iaExterne)
+                let out = try await client.correct(selected, style: eff.style, guarded: settings.iaExterne.gardeFous)
+                guard out.accepted else {
+                    hud.show(.warning, "Correction ignorée : \(out.reason ?? "?")", autoHide: 3)
+                    return
+                }
+                let text = TextPipeline(lexicon: config.lexicon).finalize(out.text, settings: eff)
+                guard NSWorkspace.shared.frontmostApplication?.processIdentifier == target?.processIdentifier else {
+                    history.add(.init(text: text, appName: target?.localizedName, inserted: false))
+                    hud.show(.warning, "Application changée : correction gardée dans l'historique", autoHide: 3)
+                    return
+                }
+                injector.paste(text, restoreAfterMs: settings.injection.delaiRestaurationMs)
+                history.add(.init(text: text, appName: target?.localizedName, inserted: true))
+                hud.show(.done, String(format: "Sélection corrigée (%.1f s)", out.seconds), autoHide: 1.5)
+            } catch {
+                hud.show(.warning, "IA externe : \(error.localizedDescription)", autoHide: 4)
             }
         }
     }

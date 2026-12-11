@@ -50,11 +50,30 @@ final class TextInjector {
         }
     }
 
-    private func postCommandV() {
+    /// Copie la sélection de l'application au premier plan (Cmd+C simulé),
+    /// puis restaure le presse-papiers. nil si rien n'a été copié.
+    @MainActor
+    func copySelection() async -> String? {
+        let pb = NSPasteboard.general
+        let saved = snapshot(pb)
+        let before = pb.changeCount
+        postCommand(key: 8)  // « C »
+        for _ in 0..<24 where pb.changeCount == before {
+            try? await Task.sleep(nanoseconds: 25_000_000)
+        }
+        guard pb.changeCount != before else { return nil }
+        let text = pb.string(forType: .string)
+        pb.clearContents()
+        if !saved.isEmpty { pb.writeObjects(saved) }
+        return text
+    }
+
+    private func postCommandV() { postCommand(key: 9) }  // position physique de « V » (AZERTY = QWERTY)
+
+    private func postCommand(key: CGKeyCode) {
         let src = CGEventSource(stateID: .privateState)
-        let vKey: CGKeyCode = 9  // position physique de « V » (identique en AZERTY et QWERTY)
         for down in [true, false] {
-            guard let e = CGEvent(keyboardEventSource: src, virtualKey: vKey, keyDown: down) else { continue }
+            guard let e = CGEvent(keyboardEventSource: src, virtualKey: key, keyDown: down) else { continue }
             e.flags = .maskCommand
             e.setIntegerValueField(.eventSourceUserData, value: HotkeyManager.syntheticMarker)
             e.post(tap: .cghidEventTap)

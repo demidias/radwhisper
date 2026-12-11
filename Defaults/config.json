@@ -50,7 +50,10 @@
     "champ_precedent": "ctrl+alt+p",
     // Intercepté uniquement pendant l'écoute
     "annuler": "echap",
-    "recoller": "ctrl+alt+v"
+    "recoller": "ctrl+alt+v",
+    // Corrige et met en forme le texte sélectionné (n'importe quelle application)
+    // par l'IA externe, puis le remplace
+    "corriger_selection": "ctrl+alt+c"
   },
 
   "injection": {
@@ -90,6 +93,22 @@
     "garde_fous": true,
     // "compte_rendu", "courrier" ou "neutre" (surchargé par les profils)
     "style": "neutre"
+  },
+
+  "ia_externe": {
+    // IA externe (API Claude d'Anthropic) : génération / amélioration de comptes
+    // rendus dans l'atelier, correction de la sélection (raccourci) et, si
+    // demandé, de chaque dictée. Le TEXTE concerné est envoyé à l'API ;
+    // l'audio jamais. Clé API : menu ▸ IA externe ▸ Clé API… (Trousseau macOS).
+    // false = aucune connexion externe possible.
+    "actif": true,
+    "url": "https://api.anthropic.com/v1/messages",
+    "modele": "claude-haiku-5-5",
+    "delai_s": 30.0,
+    // Corriger chaque dictée (aussi dans le menu, et par profil : "ia_externe_dictee")
+    "correction_dictee": false,
+    // Rejette la correction si chiffres, négations ou latéralité changent
+    "garde_fous": true
   },
 
   "hid": {

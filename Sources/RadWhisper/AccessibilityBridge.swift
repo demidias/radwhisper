@@ -73,6 +73,15 @@ enum AccessibilityBridge {
         return full.substring(with: range)
     }
 
+    /// Texte sélectionné dans le champ actif (nil si inaccessible).
+    static func selectedText() -> String? {
+        guard let el = focusedElement() else { return nil }
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(el, kAXSelectedTextAttribute as CFString, &value) == .success
+        else { return nil }
+        return value as? String
+    }
+
     /// Position du curseur dans le champ actif (pour retrouver un modèle inséré).
     static func cursorLocation() -> Int? {
         guard let el = focusedElement() else { return nil }

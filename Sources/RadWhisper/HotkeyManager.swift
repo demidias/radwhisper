@@ -74,7 +74,7 @@ struct Hotkey: Equatable {
 /// pendant qu'elle est maintenue (ex. Option+E pour « ´ »), la dictée est
 /// annulée : c'était un raccourci clavier, pas une dictée.
 final class HotkeyManager {
-    enum Action { case dictateDown, dictateUp, dictateAbort, nextField, previousField, cancel, repaste }
+    enum Action { case dictateDown, dictateUp, dictateAbort, nextField, previousField, cancel, repaste, correctSelection }
 
     /// Marque nos propres événements synthétiques (Cmd+V) pour les ignorer.
     static let syntheticMarker: Int64 = 0x5241_4457  // "RADW"
@@ -88,6 +88,7 @@ final class HotkeyManager {
     private var previous: Hotkey?
     private var cancelKey: Hotkey?
     private var repasteKey: Hotkey?
+    private var correctKey: Hotkey?
 
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
@@ -107,6 +108,7 @@ final class HotkeyManager {
         previous = parse(r.champPrecedent)
         cancelKey = parse(r.annuler)
         repasteKey = parse(r.recoller)
+        correctKey = parse(r.corrigerSelection)
         return invalid
     }
 
@@ -206,6 +208,7 @@ final class HotkeyManager {
         if let k = next, k.matchesKey(code, flags: flags) { if !isRepeat { emit(.nextField) }; return nil }
         if let k = previous, k.matchesKey(code, flags: flags) { if !isRepeat { emit(.previousField) }; return nil }
         if let k = repasteKey, k.matchesKey(code, flags: flags) { if !isRepeat { emit(.repaste) }; return nil }
+        if let k = correctKey, k.matchesKey(code, flags: flags) { if !isRepeat { emit(.correctSelection) }; return nil }
         return pass
     }
 }

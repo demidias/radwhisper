@@ -11,10 +11,16 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var injection = Injection()
     public var postprocess = PostProcess()
     public var llm = LLM()
+    public var iaExterne = IAExterne()
     public var hid = HID()
     public var profils: [String: Profile] = [:]
 
     public init() {}
+
+    enum CodingKeys: String, CodingKey {
+        case general, stt, audio, raccourcis, injection, postprocess, llm, hid, profils
+        case iaExterne = "ia_externe"
+    }
 
     public struct General: Codable, Sendable, Equatable {
         public var journaliserTexte = false
@@ -54,8 +60,10 @@ public struct AppSettings: Codable, Sendable, Equatable {
         public var champPrecedent = "ctrl+alt+p"
         public var annuler = "echap"
         public var recoller = "ctrl+alt+v"
+        public var corrigerSelection = "ctrl+alt+c"
         enum CodingKeys: String, CodingKey {
             case mode, dicter, champSuivant = "champ_suivant", champPrecedent = "champ_precedent", annuler, recoller
+            case corrigerSelection = "corriger_selection"
         }
     }
 
@@ -97,6 +105,24 @@ public struct AppSettings: Codable, Sendable, Equatable {
         }
     }
 
+    /// IA externe (API Claude d'Anthropic) : génération et amélioration de
+    /// comptes rendus, correction de la sortie de Whisper. Rien n'est envoyé
+    /// sans clé API ni sans action de votre part ; `actif: false` interdit
+    /// toute connexion.
+    public struct IAExterne: Codable, Sendable, Equatable {
+        public var actif = true
+        public var url = "https://api.anthropic.com/v1/messages"
+        public var modele = "claude-haiku-5-5"
+        public var delaiS = 30.0
+        /// Corriger chaque dictée par l'IA externe (aussi réglable dans le menu et par profil)
+        public var correctionDictee = false
+        public var gardeFous = true
+        enum CodingKeys: String, CodingKey {
+            case actif, url, modele, delaiS = "delai_s", correctionDictee = "correction_dictee"
+            case gardeFous = "garde_fous"
+        }
+    }
+
     public struct HID: Codable, Sendable, Equatable {
         public var actif = false
         public var vendorId = 0x0911
@@ -118,11 +144,13 @@ public struct AppSettings: Codable, Sendable, Equatable {
         public var espacePonctuationHaute: String?
         public var llmActif: Bool?
         public var style: String?
+        public var iaExterneDictee: Bool?
         public init() {}
         enum CodingKeys: String, CodingKey {
             case commandesVocales = "commandes_vocales", ponctuationWhisper = "ponctuation_whisper"
             case pointSeul = "point_seul", supprimerHesitations = "supprimer_hesitations", majuscules
             case espacePonctuationHaute = "espace_ponctuation_haute", llmActif = "llm_actif", style
+            case iaExterneDictee = "ia_externe_dictee"
         }
     }
 
@@ -131,6 +159,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     /// Réglages de traitement pour l'application au premier plan.
     public func effective(for bundleID: String?) -> EffectiveSettings {
         var e = EffectiveSettings(post: postprocess, llmEnabled: llm.actif, style: llm.style)
+        e.cloudEnabled = iaExterne.actif && iaExterne.correctionDictee
         guard let id = bundleID, let p = profils[id] else { return e }
         if let v = p.commandesVocales { e.post.commandesVocales = v }
         if let v = p.ponctuationWhisper { e.post.ponctuationWhisper = v }
@@ -140,6 +169,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         if let v = p.espacePonctuationHaute { e.post.espacePonctuationHaute = v }
         if let v = p.llmActif { e.llmEnabled = v }
         if let v = p.style { e.style = v }
+        if let v = p.iaExterneDictee { e.cloudEnabled = iaExterne.actif && v }
         return e
     }
 
@@ -197,6 +227,8 @@ public struct EffectiveSettings: Sendable, Equatable {
     public var post: AppSettings.PostProcess
     public var llmEnabled: Bool
     public var style: String
+    /// Correction de la dictée par l'IA externe
+    public var cloudEnabled = false
     public init(post: AppSettings.PostProcess = .init(), llmEnabled: Bool = false, style: String = "neutre") {
         self.post = post
         self.llmEnabled = llmEnabled

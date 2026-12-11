@@ -316,6 +316,106 @@ final class WorkshopModel: ObservableObject {
         NSWorkspace.shared.open(store.root)
     }
 
+    // MARK: - IA externe (génération et amélioration de comptes rendus)
+
+    @Published var aiBusy = false
+    /// Texte d'origine des comptes rendus améliorés (pour revenir en arrière)
+    @Published private(set) var originals: [UUID: String] = [:]
+
+    private func cloudClient() -> CloudAIClient? {
+        do {
+            return try CloudAIClient(settings: controller.settings.iaExterne)
+        } catch {
+            message = error.localizedDescription
+            let alert = NSAlert()
+            alert.messageText = "IA externe indisponible"
+            alert.informativeText = error.localizedDescription
+            alert.runModal()
+            return nil
+        }
+    }
+
+    func generateReports() {
+        let alert = NSAlert()
+        alert.messageText = "Générer des comptes rendus fictifs"
+        alert.informativeText = "Rédigés par l'IA externe pour la lecture guidée. Seule cette consigne est envoyée."
+        let types = CorpusReport.types.filter { $0 != "Autre" }
+        let typePopup = NSPopUpButton(frame: .zero, pullsDown: false)
+        typePopup.addItems(withTitles: types)
+        let subject = NSTextField(frame: .zero)
+        subject.placeholderString = "Thème (facultatif) : embolie pulmonaire, appendicite, genou…"
+        let countPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+        countPopup.addItems(withTitles: ["1", "2", "3", "4", "5"])
+        countPopup.selectItem(at: 2)
+        let row = NSStackView(views: [typePopup, NSTextField(labelWithString: "Nombre :"), countPopup])
+        let stack = NSStackView(views: [row, subject])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.frame = NSRect(x: 0, y: 0, width: 420, height: 60)
+        subject.widthAnchor.constraint(equalToConstant: 420).isActive = true
+        alert.accessoryView = stack
+        alert.addButton(withTitle: "Générer")
+        alert.addButton(withTitle: "Annuler")
+        guard alert.runModal() == .alertFirstButtonReturn, let client = cloudClient() else { return }
+
+        let type = typePopup.titleOfSelectedItem ?? "Scanner"
+        let count = Int(countPopup.titleOfSelectedItem ?? "3") ?? 3
+        let theme = subject.stringValue
+        aiBusy = true
+        message = "Génération de \(count) compte(s) rendu(s)…"
+        Task {
+            defer { aiBusy = false }
+            do {
+                let r = try await client.run(.generate(type: type, subject: theme, count: count))
+                let reports = CloudPrompts.parseGenerated(r.text)
+                guard !reports.isEmpty else { message = "Aucun compte rendu exploitable dans la réponse"; return }
+                for g in reports.reversed() {
+                    corpus.insert(CorpusReport(titre: g.title, type: type, texte: g.text), at: 0)
+                }
+                selectedReportID = corpus.first?.id
+                saveCorpus()
+                message = String(format: "%d compte(s) rendu(s) générés (%.0f s)", reports.count, r.seconds)
+            } catch {
+                message = error.localizedDescription
+            }
+        }
+    }
+
+    func improveReport(_ id: UUID) {
+        guard let report = corpus.first(where: { $0.id == id }),
+              !report.texte.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let client = cloudClient() else { return }
+        let original = report.texte
+        aiBusy = true
+        message = "Amélioration et mise en page…"
+        Task {
+            defer { aiBusy = false }
+            do {
+                let r = try await client.run(.improve, text: original)
+                var improved = LLMGuard.cleanOutput(r.text).replacingOccurrences(of: "**", with: "")
+                improved = Typography.fixSpacing(improved, highSpace: controller.settings.effective(for: nil).highSpace)
+                guard var current = corpus.first(where: { $0.id == id }) else { return }
+                originals[id] = original
+                current.texte = improved
+                updateReport(current)
+                let check = LLMGuard.validateFacts(original: original, candidate: improved)
+                message = check.accepted
+                    ? String(format: "Compte rendu amélioré (%.0f s) — relisez-le avant de l'utiliser", r.seconds)
+                    : "⚠︎ Vérifiez : \(check.reason ?? "") — « Revenir à l'original » est possible"
+            } catch {
+                message = error.localizedDescription
+            }
+        }
+    }
+
+    func restoreOriginal(_ id: UUID) {
+        guard let text = originals[id], var r = corpus.first(where: { $0.id == id }) else { return }
+        r.texte = text
+        originals[id] = nil
+        updateReport(r)
+        message = "Texte d'origine rétabli"
+    }
+
     // MARK: - Entraînement
 
     func startTraining() {

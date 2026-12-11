@@ -20,6 +20,8 @@ func usage() -> Never {
       radwhisper-cli fichier <audio> [--repeter N] [--app <bundle-id>] [--modele <nom>]   (macOS)
       radwhisper-cli echantillon <audio> "<texte écrit>" [--sans-ponctuation]          (macOS)
       radwhisper-cli modeles                                                          (macOS)
+      radwhisper-cli ia corriger|ameliorer "<texte>"                                  (macOS, IA externe)
+      radwhisper-cli ia generer <type> ["<thème>"] [nombre]                           (macOS, IA externe)
       radwhisper-cli telecharger [modèle]                                (macOS)
       radwhisper-cli llm "<texte>"                                       (macOS)
     """)
@@ -159,6 +161,36 @@ case "modeles":
     print("\(active == ctx.settings.stt.modele ? "●" : "○") \(ctx.settings.stt.modele) (base)")
     for p in ModelCatalog.personalModels() {
         print("\(active == p.name ? "●" : "○") \(p.name)  \(p.report?.summary ?? "")")
+    }
+
+case "ia":
+    guard args.count >= 3 else { usage() }
+    let ctx = loadContext()
+    do {
+        let client = try CloudAIClient(settings: ctx.settings.iaExterne)
+        switch args[1] {
+        case "corriger":
+            let o = try await client.correct(args[2], style: ctx.settings.llm.style, guarded: ctx.settings.iaExterne.gardeFous)
+            print(o.accepted ? "✓ accepté" : "✗ rejeté (\(o.reason ?? "?"))")
+            print(String(format: "%.2f s", o.seconds))
+            let eff = ctx.settings.effective(for: nil)
+            print(show(TextPipeline(lexicon: ctx.lexicon).finalize(o.text, settings: eff)))
+        case "ameliorer":
+            let r = try await client.run(.improve, text: args[2])
+            print(String(format: "%.2f s, %d → %d jetons", r.seconds, r.inputTokens, r.outputTokens))
+            print(LLMGuard.cleanOutput(r.text))
+        case "generer":
+            let n = args.count >= 5 ? Int(args[4]) ?? 2 : 2
+            let r = try await client.run(.generate(type: args[2], subject: args.count >= 4 ? args[3] : "", count: n))
+            let reports = CloudPrompts.parseGenerated(r.text)
+            print(String(format: "%d compte(s) rendu(s), %.1f s, %d → %d jetons", reports.count, r.seconds, r.inputTokens, r.outputTokens))
+            for g in reports { print("── \(g.title)\n\(g.text)\n") }
+        default:
+            usage()
+        }
+    } catch {
+        print("✗ \(error.localizedDescription)")
+        exit(1)
     }
 
 case "llm":

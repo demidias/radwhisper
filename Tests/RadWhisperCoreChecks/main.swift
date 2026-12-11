@@ -51,6 +51,10 @@ func run(_ name: String, _ body: () throws -> Void) {
 }
 
 func runAll() {
+    run("CloudTests.decoupageGeneration") { CloudTests().decoupageGeneration() }
+    run("CloudTests.gardeFousFaits") { CloudTests().gardeFousFaits() }
+    run("CloudTests.reglages") { try CloudTests().reglages() }
+    run("CloudTests.consignes") { CloudTests().consignes() }
     run("TrainingTests.formeDitePonctuation") { TrainingTests().formeDitePonctuation() }
     run("TrainingTests.formeDiteAllerRetour") { TrainingTests().formeDiteAllerRetour() }
     run("TrainingTests.formeDiteNaturelle") { TrainingTests().formeDiteNaturelle() }

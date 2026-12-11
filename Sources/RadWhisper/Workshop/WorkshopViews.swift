@@ -44,6 +44,9 @@ struct CorpusTab: View {
                 HStack {
                     Button("Nouveau") { model.newReport() }
                     Button("Importer…") { model.importFiles() }
+                    Button("Générer (IA)…") { model.generateReports() }
+                        .disabled(model.aiBusy)
+                        .help("Comptes rendus fictifs rédigés par l'IA externe")
                 }
                 List(selection: $model.selectedReportID) {
                     ForEach(model.corpus) { r in
@@ -98,6 +101,13 @@ struct ReportEditor: View {
                 .border(Color.secondary.opacity(0.3))
             HStack {
                 Button("Supprimer", role: .destructive) { model.deleteReport(report.id) }
+                Button("Améliorer et mettre en page (IA)") { model.improveReport(report.id) }
+                    .disabled(model.aiBusy || report.texte.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .help("Envoie ce compte rendu à l'IA externe")
+                if model.originals[report.id] != nil {
+                    Button("Revenir à l'original") { model.restoreOriginal(report.id) }
+                }
+                if model.aiBusy { ProgressView().controlSize(.small) }
                 Spacer()
                 Button("Lire ce compte rendu") {
                     model.readingReportID = report.id
