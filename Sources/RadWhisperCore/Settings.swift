@@ -1,0 +1,215 @@
+import Foundation
+
+/// Configuration complète. Chaque valeur a un défaut : le fichier utilisateur
+/// est fusionné récursivement par-dessus (`AppSettings.load`), donc une clé
+/// absente ne casse jamais le chargement.
+public struct AppSettings: Codable, Sendable, Equatable {
+    public var general = General()
+    public var stt = STT()
+    public var audio = Audio()
+    public var raccourcis = Raccourcis()
+    public var injection = Injection()
+    public var postprocess = PostProcess()
+    public var llm = LLM()
+    public var hid = HID()
+    public var profils: [String: Profile] = [:]
+
+    public init() {}
+
+    public struct General: Codable, Sendable, Equatable {
+        public var journaliserTexte = false
+        public var sons = true
+        public var tailleHistorique = 10
+        enum CodingKeys: String, CodingKey {
+            case journaliserTexte = "journaliser_texte", sons, tailleHistorique = "taille_historique"
+        }
+    }
+
+    public struct STT: Codable, Sendable, Equatable {
+        public var modele = "large-v3-v20240930_turbo"
+        public var langue = "fr"
+        public var horsLigne = false
+        public var vocabulaireCommePrompt = true
+        public var dureeMin = 0.35
+        public var seuilSilence = 0.004
+        enum CodingKeys: String, CodingKey {
+            case modele, langue, horsLigne = "hors_ligne", vocabulaireCommePrompt = "vocabulaire_comme_prompt"
+            case dureeMin = "duree_min", seuilSilence = "seuil_silence"
+        }
+    }
+
+    public struct Audio: Codable, Sendable, Equatable {
+        public var peripherique = ""
+        public var toujoursOuvert = false
+        public var prerollMs = 300
+        enum CodingKeys: String, CodingKey {
+            case peripherique, toujoursOuvert = "toujours_ouvert", prerollMs = "preroll_ms"
+        }
+    }
+
+    public struct Raccourcis: Codable, Sendable, Equatable {
+        public var mode = "maintenir"
+        public var dicter = "alt_droite"
+        public var champSuivant = "ctrl+alt+n"
+        public var champPrecedent = "ctrl+alt+p"
+        public var annuler = "echap"
+        public var recoller = "ctrl+alt+v"
+        enum CodingKeys: String, CodingKey {
+            case mode, dicter, champSuivant = "champ_suivant", champPrecedent = "champ_precedent", annuler, recoller
+        }
+    }
+
+    public struct Injection: Codable, Sendable, Equatable {
+        public var delaiRestaurationMs = 300
+        public var bloquerSiAppChangee = true
+        public var contexteCurseur = true
+        public var selectionnerPremierChamp = true
+        enum CodingKeys: String, CodingKey {
+            case delaiRestaurationMs = "delai_restauration_ms", bloquerSiAppChangee = "bloquer_si_app_changee"
+            case contexteCurseur = "contexte_curseur", selectionnerPremierChamp = "selectionner_premier_champ"
+        }
+    }
+
+    public struct PostProcess: Codable, Sendable, Equatable {
+        public var commandesVocales = true
+        public var ponctuationWhisper = "auto"
+        public var pointSeul = true
+        public var supprimerHesitations = true
+        public var majuscules = true
+        public var espacePonctuationHaute = "insecable"
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case commandesVocales = "commandes_vocales", ponctuationWhisper = "ponctuation_whisper"
+            case pointSeul = "point_seul", supprimerHesitations = "supprimer_hesitations", majuscules
+            case espacePonctuationHaute = "espace_ponctuation_haute"
+        }
+    }
+
+    public struct LLM: Codable, Sendable, Equatable {
+        public var actif = false
+        public var url = "http://127.0.0.1:8080/v1/chat/completions"
+        public var modele = "mlx-community/Qwen2.5-7B-Instruct-4bit"
+        public var timeoutS = 8.0
+        public var gardeFous = true
+        public var style = "neutre"
+        enum CodingKeys: String, CodingKey {
+            case actif, url, modele, timeoutS = "timeout_s", gardeFous = "garde_fous", style
+        }
+    }
+
+    public struct HID: Codable, Sendable, Equatable {
+        public var actif = false
+        public var vendorId = 0x0911
+        public var productId = 0
+        public var exclusif = false
+        public var boutons: [String: String] = [:]
+        enum CodingKeys: String, CodingKey {
+            case actif, vendorId = "vendor_id", productId = "product_id", exclusif, boutons
+        }
+    }
+
+    /// Surcharge par application : chaque champ nil garde la valeur globale.
+    public struct Profile: Codable, Sendable, Equatable {
+        public var commandesVocales: Bool?
+        public var ponctuationWhisper: String?
+        public var pointSeul: Bool?
+        public var supprimerHesitations: Bool?
+        public var majuscules: Bool?
+        public var espacePonctuationHaute: String?
+        public var llmActif: Bool?
+        public var style: String?
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case commandesVocales = "commandes_vocales", ponctuationWhisper = "ponctuation_whisper"
+            case pointSeul = "point_seul", supprimerHesitations = "supprimer_hesitations", majuscules
+            case espacePonctuationHaute = "espace_ponctuation_haute", llmActif = "llm_actif", style
+        }
+    }
+
+    // MARK: - Réglages effectifs
+
+    /// Réglages de traitement pour l'application au premier plan.
+    public func effective(for bundleID: String?) -> EffectiveSettings {
+        var e = EffectiveSettings(post: postprocess, llmEnabled: llm.actif, style: llm.style)
+        guard let id = bundleID, let p = profils[id] else { return e }
+        if let v = p.commandesVocales { e.post.commandesVocales = v }
+        if let v = p.ponctuationWhisper { e.post.ponctuationWhisper = v }
+        if let v = p.pointSeul { e.post.pointSeul = v }
+        if let v = p.supprimerHesitations { e.post.supprimerHesitations = v }
+        if let v = p.majuscules { e.post.majuscules = v }
+        if let v = p.espacePonctuationHaute { e.post.espacePonctuationHaute = v }
+        if let v = p.llmActif { e.llmEnabled = v }
+        if let v = p.style { e.style = v }
+        return e
+    }
+
+    // MARK: - Chargement
+
+    public enum LoadError: Error, CustomStringConvertible {
+        case invalidJSON(String)
+        public var description: String {
+            switch self { case .invalidJSON(let m): return "config.json invalide : \(m)" }
+        }
+    }
+
+    /// Décode un JSON « avec commentaires » (lignes `//`) fusionné sur les défauts.
+    public static func load(jsonc: String) throws -> AppSettings {
+        let userObj: Any
+        do {
+            userObj = try JSONSerialization.jsonObject(with: Data(stripComments(jsonc).utf8))
+        } catch {
+            throw LoadError.invalidJSON("\(error.localizedDescription)")
+        }
+        guard let user = userObj as? [String: Any] else { throw LoadError.invalidJSON("objet racine attendu") }
+        let defaultsData = try JSONEncoder().encode(AppSettings())
+        let defaults = try JSONSerialization.jsonObject(with: defaultsData) as! [String: Any]
+        let merged = deepMerge(defaults, user)
+        let data = try JSONSerialization.data(withJSONObject: merged)
+        do {
+            return try JSONDecoder().decode(AppSettings.self, from: data)
+        } catch {
+            throw LoadError.invalidJSON("\(error)")
+        }
+    }
+
+    /// Retire les lignes de commentaire `//` (hors chaînes : seules les lignes
+    /// dont le premier caractère non blanc est `//` sont retirées).
+    public static func stripComments(_ s: String) -> String {
+        s.split(separator: "\n", omittingEmptySubsequences: false)
+            .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+            .joined(separator: "\n")
+    }
+
+    static func deepMerge(_ base: [String: Any], _ over: [String: Any]) -> [String: Any] {
+        var out = base
+        for (k, v) in over {
+            if let bv = out[k] as? [String: Any], let ov = v as? [String: Any] {
+                out[k] = deepMerge(bv, ov)
+            } else {
+                out[k] = v
+            }
+        }
+        return out
+    }
+}
+
+public struct EffectiveSettings: Sendable, Equatable {
+    public var post: AppSettings.PostProcess
+    public var llmEnabled: Bool
+    public var style: String
+    public init(post: AppSettings.PostProcess = .init(), llmEnabled: Bool = false, style: String = "neutre") {
+        self.post = post
+        self.llmEnabled = llmEnabled
+        self.style = style
+    }
+
+    /// Caractère d'espace placé avant ; : ! ? » et après «
+    public var highSpace: String {
+        switch post.espacePonctuationHaute {
+        case "insecable_fine": return "\u{202F}"
+        case "normale": return " "
+        case "aucune": return ""
+        default: return "\u{00A0}"
+        }
+    }
+}

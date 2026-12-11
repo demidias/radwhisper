@@ -1,0 +1,115 @@
+// ─────────────────────────────────────────────────────────────────────────────
+//  RadWhisper — configuration
+//  Emplacement : ~/Library/Application Support/RadWhisper/config.json
+//  Les lignes commençant par // sont des commentaires.
+//  Toute clé absente prend sa valeur par défaut.
+//  Après modification : menu RadWhisper ▸ « Recharger la configuration »
+//  (raccourcis, micro et micro HID : redémarrer l'application).
+// ─────────────────────────────────────────────────────────────────────────────
+{
+  "general": {
+    // Ne jamais journaliser le texte dicté (données de santé)
+    "journaliser_texte": false,
+    // Sons discrets au début et à la fin de l'écoute
+    "sons": true,
+    // Nombre de dictées gardées en mémoire (jamais écrites sur disque)
+    "taille_historique": 10
+  },
+
+  "stt": {
+    // Modèle WhisperKit (CoreML). Alternatives : "large-v3-v20240930_626MB" (plus léger)
+    "modele": "large-v3-v20240930_turbo",
+    "langue": "fr",
+    // true : n'accède jamais au réseau ; le modèle doit déjà être présent
+    // (premier lancement avec false, ou `radwhisper-cli telecharger`)
+    "hors_ligne": false,
+    // Passe le vocabulaire de lexique.json à Whisper comme amorce (prompt)
+    "vocabulaire_comme_prompt": true,
+    // Appui plus court que ceci (secondes) : ignoré
+    "duree_min": 0.35,
+    // Niveau RMS sous lequel l'enregistrement est considéré comme silencieux
+    "seuil_silence": 0.004
+  },
+
+  "audio": {
+    // Partie du nom du micro ("" = micro par défaut). Ex. "SpeechMike", "PowerMic"
+    "peripherique": "",
+    // true : micro ouvert en permanence avec pré-enregistrement (aucun début de mot
+    // coupé ; l'indicateur orange de macOS reste allumé)
+    "toujours_ouvert": false,
+    "preroll_ms": 300
+  },
+
+  "raccourcis": {
+    // "maintenir" (push-to-talk) ou "bascule"
+    "mode": "maintenir",
+    // "alt_droite", "alt_gauche", "cmd_droite", "ctrl_droite", "maj_droite", "fn",
+    // "f1".."f20", ou combinaison "ctrl+alt+d" (lettres = position QWERTY physique)
+    "dicter": "alt_droite",
+    "champ_suivant": "ctrl+alt+n",
+    "champ_precedent": "ctrl+alt+p",
+    // Intercepté uniquement pendant l'écoute
+    "annuler": "echap",
+    "recoller": "ctrl+alt+v"
+  },
+
+  "injection": {
+    // Délai (ms) avant de restaurer le presse-papiers après Cmd+V
+    "delai_restauration_ms": 300,
+    // Si vous changez d'application pendant la transcription : ne pas coller
+    // (le texte reste dans l'historique)
+    "bloquer_si_app_changee": true,
+    // Lire le texte avant le curseur (accessibilité) pour l'espace et la majuscule
+    "contexte_curseur": true,
+    // Après insertion d'un modèle, sélectionner son premier champ [...]
+    "selectionner_premier_champ": true
+  },
+
+  "postprocess": {
+    "commandes_vocales": true,
+    // Ponctuation ajoutée par Whisper : "auto" (supprimée si vous dictez la
+    // ponctuation), "garder", "supprimer"
+    "ponctuation_whisper": "auto",
+    // « point » seul = commande (hors « le point », « point de… »)
+    "point_seul": true,
+    "supprimer_hesitations": true,
+    "majuscules": true,
+    // Espace avant ; : ! ? » et après « : "insecable", "insecable_fine", "normale", "aucune"
+    "espace_ponctuation_haute": "insecable"
+  },
+
+  "llm": {
+    // Niveau 2 : nettoyage par LLM local (activable dans le menu). +1 à 4 s.
+    "actif": false,
+    // Serveur compatible OpenAI sur CETTE machine uniquement (127.0.0.1 / localhost).
+    // Ex. : mlx_lm.server --model mlx-community/Qwen2.5-7B-Instruct-4bit --port 8080
+    "url": "http://127.0.0.1:8080/v1/chat/completions",
+    "modele": "mlx-community/Qwen2.5-7B-Instruct-4bit",
+    "timeout_s": 8.0,
+    // Rejette la sortie du LLM si chiffres, négations, latéralité ou longueur changent
+    "garde_fous": true,
+    // "compte_rendu", "courrier" ou "neutre" (surchargé par les profils)
+    "style": "neutre"
+  },
+
+  "hid": {
+    // Boutons d'un micro de dictée USB (SpeechMike, PowerMic…)
+    "actif": false,
+    // Identifiants en décimal. Philips = 2321 (0x0911), Nuance = 1364 (0x0554)
+    "vendor_id": 2321,
+    "product_id": 0,
+    // Prise exclusive : les boutons n'envoient plus de touches au système
+    "exclusif": false,
+    // "page:usage" (affichés par menu ▸ « Identifier les boutons du micro »)
+    // → "dicter", "bascule", "champ_suivant", "champ_precedent", "annuler", "recoller"
+    "boutons": {}
+  },
+
+  // Profils par application (identifiant de bundle : osascript -e 'id of app "Mail"').
+  // Clés possibles : toutes celles de "postprocess", plus "llm_actif" et "style".
+  "profils": {
+    "com.microsoft.Word": { "style": "compte_rendu" },
+    "com.apple.TextEdit": { "style": "compte_rendu" },
+    "com.apple.mail": { "style": "courrier" }
+  }
+}
