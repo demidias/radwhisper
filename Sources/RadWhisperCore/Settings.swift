@@ -13,13 +13,14 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var llm = LLM()
     public var iaExterne = IAExterne()
     public var hid = HID()
+    public var dicteeContinue = DicteeContinue()
     public var profils: [String: Profile] = [:]
 
     public init() {}
 
     enum CodingKeys: String, CodingKey {
         case general, stt, audio, raccourcis, injection, postprocess, llm, hid, profils
-        case iaExterne = "ia_externe"
+        case iaExterne = "ia_externe", dicteeContinue = "dictee_continue"
     }
 
     public struct General: Codable, Sendable, Equatable {
@@ -136,6 +137,21 @@ public struct AppSettings: Codable, Sendable, Equatable {
         enum CodingKeys: String, CodingKey {
             case actif, url, modele, delaiS = "delai_s", correctionDictee = "correction_dictee"
             case gardeFous = "garde_fous", envoyerLexique = "envoyer_lexique", exemplesStyle = "exemples_style"
+        }
+    }
+
+    /// Dictée « au fil de l'eau » : le texte est inséré à chaque pause,
+    /// pendant que l'on continue à parler.
+    public struct DicteeContinue: Codable, Sendable, Equatable {
+        public var actif = false
+        /// Pause (ms) après laquelle la phrase en cours est insérée
+        public var pauseMs = 700
+        /// Morceau sans pause plus long que ceci (s) : coupé au moment le plus calme
+        public var dureeMaxS = 20.0
+        /// Aperçu du texte en cours de dictée dans l'indicateur
+        public var apercu = true
+        enum CodingKeys: String, CodingKey {
+            case actif, pauseMs = "pause_ms", dureeMaxS = "duree_max_s", apercu
         }
     }
 

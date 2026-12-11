@@ -281,17 +281,27 @@ final class DictationController {
         if settings.general.sons { NSSound(named: "Tink")?.play() }
         hud.show(.listening, "")
         hud.startLevel { [recorder] in recorder.level }
+        if streamingActive { startStream() }
     }
 
     private func cancelRecording() {
         guard state == .recording else { return }
         recorder.cancel()
+        if let st = stream {
+            stream = nil
+            st.timer?.invalidate()
+            if !st.text.isEmpty {
+                // Phrases déjà insérées : elles restent (Cmd+Z dans l'application)
+                history.add(.init(text: st.text, appName: st.target?.localizedName, inserted: !st.blocked))
+            }
+        }
         state = .ready
         hud.hide()
     }
 
     private func stopRecording() {
         guard state == .recording else { return }
+        if stream != nil { stopStream(); return }
         let audio = recorder.end()
         hud.stopLevel()
         if settings.general.sons { NSSound(named: "Pop")?.play() }
@@ -435,6 +445,219 @@ final class DictationController {
             DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(150)) {
                 let limit = startLocation.map { NSRange(location: $0, length: length) }
                 AccessibilityBridge.selectField(forward: true, limitTo: limit)
+            }
+        }
+    }
+
+
+    // MARK: - Dictée au fil de l'eau
+
+    /// Choix du menu (nil = config.json).
+    var streamingOverride: Bool? {
+        get { UserDefaults.standard.object(forKey: "dictee.continue") as? Bool }
+        set {
+            if let v = newValue { UserDefaults.standard.set(v, forKey: "dictee.continue") }
+            else { UserDefaults.standard.removeObject(forKey: "dictee.continue") }
+        }
+    }
+
+    var streamingActive: Bool { streamingOverride ?? settings.dicteeContinue.actif }
+
+    func setStreaming(_ on: Bool) {
+        streamingOverride = on
+        hud.show(.info, on ? "Dictée au fil de l'eau : le texte s'insère à chaque pause"
+                           : "Dictée classique : le texte s'insère à la fin", autoHide: 2.5)
+    }
+
+    /// L'utilisateur dicte la ponctuation (« virgule », « point »…) : appris
+    /// dès qu'une commande de ponctuation est entendue, pour retirer aussi
+    /// la ponctuation devinée par Whisper dans les morceaux qui n'en ont pas.
+    private var dictatesPunctuation: Bool {
+        get { UserDefaults.standard.bool(forKey: "dictee.ponctuationDictee") }
+        set { UserDefaults.standard.set(newValue, forKey: "dictee.ponctuationDictee") }
+    }
+
+    @MainActor
+    final class StreamSession {
+        let target: NSRunningApplication?
+        let segmenter: SpeechSegmenter
+        let pipeline: TextPipeline
+        var eff: EffectiveSettings
+        /// Échantillons déjà découpés (index dans liveAudio)
+        var cursor = 0
+        /// Texte avant le curseur au début, puis texte inséré
+        var context: String?
+        /// Texte de cette dictée
+        var text = ""
+        /// Transcription en cours (une seule à la fois, dans l'ordre)
+        var busy = false
+        /// Longueur de l'audio lors du dernier aperçu
+        var previewedAt = 0
+        var blocked = false
+        var timer: Timer?
+        var lastSegmentAt = Date()
+
+        init(target: NSRunningApplication?, segmenter: SpeechSegmenter, pipeline: TextPipeline, eff: EffectiveSettings) {
+            self.target = target
+            self.segmenter = segmenter
+            self.pipeline = pipeline
+            self.eff = eff
+        }
+    }
+
+    private var stream: StreamSession?
+
+    private func startStream() {
+        let c = settings.dicteeContinue
+        var eff = settings.effective(for: targetApp?.bundleIdentifier)
+        if eff.post.ponctuationWhisper == "auto" && dictatesPunctuation { eff.post.ponctuationWhisper = "supprimer" }
+        let st = StreamSession(
+            target: targetApp,
+            segmenter: SpeechSegmenter(pauseMs: max(200, c.pauseMs), maxSeconds: max(5, c.dureeMaxS),
+                                       minLevel: Float(settings.stt.seuilSilence)),
+            pipeline: TextPipeline(lexicon: config.lexicon), eff: eff)
+        st.context = cursorContext(target: targetApp)
+        stream = st
+        st.timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.streamTick() }
+        }
+    }
+
+    /// Toutes les 250 ms : une pause ? → transcrire et insérer la phrase.
+    /// Sinon, aperçu des mots en cours dans l'indicateur.
+    private func streamTick() {
+        guard let st = stream, state == .recording, !st.busy else { return }
+        let audio = recorder.liveAudio(from: st.cursor)
+        if let cut = st.segmenter.nextCut(audio) {
+            let segment = Array(audio[..<cut])
+            st.cursor += cut
+            st.previewedAt = 0
+            st.busy = true
+            Task {
+                await streamSegment(segment, st)
+                st.busy = false
+            }
+        } else if settings.dicteeContinue.apercu, audio.count - st.previewedAt >= 12_000,
+                  audio.count <= 12 * 16_000,
+                  st.segmenter.hasSpeech(audio) {
+            st.previewedAt = audio.count
+            st.busy = true
+            Task {
+                await streamPreview(audio, st)
+                st.busy = false
+            }
+        }
+    }
+
+    private func streamPrompt(_ st: StreamSession) -> String? {
+        let vocab = settings.stt.vocabulaireCommePrompt ? config.lexicon.whisperPrompt() : nil
+        return SpeechSegmenter.prompt(vocabulary: vocab, previous: st.text)
+    }
+
+    private func streamPreview(_ audio: [Float], _ st: StreamSession) async {
+        guard let raw = try? await transcriber.transcribe(
+            recorder.cleanSegment(audio), language: settings.stt.langue, prompt: streamPrompt(st)) else { return }
+        guard stream === st, state == .recording else { return }
+        let words = TextPipeline.removeHallucinations(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty else { return }
+        hud.show(.listening, "… " + String(words.suffix(90)))
+    }
+
+    /// Transcrit un morceau et l'insère à la suite.
+    private func streamSegment(_ segment: [Float], _ st: StreamSession) async {
+        guard segment.count >= 4_800, st.segmenter.hasSpeech(segment) else { return }
+        let raw: String
+        do {
+            raw = try await transcriber.transcribe(
+                recorder.cleanSegment(segment), language: settings.stt.langue, prompt: streamPrompt(st))
+        } catch {
+            hud.show(.warning, error.localizedDescription, autoHide: 3)
+            return
+        }
+        guard stream === st else { return }   // dictée annulée entre-temps
+        if settings.general.journaliserTexte { Log.app.info("Brut (morceau) : \(raw, privacy: .private)") }
+
+        // Modèle (macro) dicté seul pendant la dictée
+        if let match = config.macros.match(raw) {
+            switch match {
+            case .macro(let m):
+                streamInsert(m.body, st, isMacro: true)
+            case .notFound(let q):
+                hud.show(.warning, "Modèle introuvable : « \(q) »", autoHide: 3)
+            }
+            return
+        }
+
+        if st.eff.post.ponctuationWhisper == "auto",
+           VoiceCommands.hasPunctuationCommand(raw, pointAlone: st.eff.post.pointSeul) {
+            // Dès la 1re commande de ponctuation : la ponctuation est dictée
+            dictatesPunctuation = true
+            st.eff.post.ponctuationWhisper = "supprimer"
+        }
+        var text = st.pipeline.process(raw, settings: st.eff)
+        guard !text.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        text = st.pipeline.adaptToCursor(text, before: st.context, settings: st.eff)
+        streamInsert(text, st, isMacro: false)
+    }
+
+    private func streamInsert(_ text: String, _ st: StreamSession, isMacro: Bool) {
+        st.text += text
+        st.lastSegmentAt = Date()
+        if st.blocked { return }
+        if settings.injection.bloquerSiAppChangee, let t = st.target,
+           NSWorkspace.shared.frontmostApplication?.processIdentifier != t.processIdentifier {
+            st.blocked = true
+            hud.show(.warning, "Application changée : la suite est gardée dans l'historique", autoHide: 3)
+            return
+        }
+        let startLocation = isMacro ? AccessibilityBridge.cursorLocation() : nil
+        injector.paste(text, restoreAfterMs: settings.injection.delaiRestaurationMs)
+        st.context = (st.context ?? "") + text
+        lastInjection = (st.target?.processIdentifier ?? 0, st.context ?? text, Date())
+        if state == .recording {
+            hud.show(.listening, "✓ " + String(text.trimmingCharacters(in: .whitespacesAndNewlines).suffix(90)))
+        }
+        if isMacro && settings.injection.selectionnerPremierChamp {
+            let length = (text as NSString).length
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(150)) {
+                let limit = startLocation.map { NSRange(location: $0, length: length) }
+                AccessibilityBridge.selectField(forward: true, limitTo: limit)
+            }
+        }
+    }
+
+    /// Fin de la dictée : transcrit la dernière phrase, puis termine.
+    private func stopStream() {
+        guard let st = stream else { return }
+        st.timer?.invalidate()
+        _ = recorder.end()
+        hud.stopLevel()
+        if settings.general.sons { NSSound(named: "Pop")?.play() }
+        let releasedAt = Date()
+        if recorder.lastStats.isSilent {
+            stream = nil
+            state = .ready
+            hud.show(.warning, "Aucun son reçu de « \(recorder.lastStats.device) » : menu ▸ Micro ▸ Tester le micro…", autoHide: 5)
+            return
+        }
+        let all = recorder.lastStream
+        let tail = st.cursor < all.count ? Array(all[st.cursor...]) : []
+        state = .processing
+        hud.show(.transcribing, st.text.isEmpty ? "Transcription…" : "Dernière phrase…")
+        Task {
+            // Attendre le morceau (ou l'aperçu) en cours : l'ordre est conservé
+            while st.busy { try? await Task.sleep(nanoseconds: 20_000_000) }
+            await streamSegment(tail, st)
+            stream = nil
+            state = .ready
+            if st.text.isEmpty {
+                hud.show(.info, "Rien entendu", autoHide: 1.2)
+                return
+            }
+            history.add(.init(text: st.text, appName: st.target?.localizedName, inserted: !st.blocked))
+            if !st.blocked {
+                let ms = Date().timeIntervalSince(releasedAt) * 1000
+                hud.show(.done, String(format: "%.0f ms", ms), autoHide: 0.9)
             }
         }
     }

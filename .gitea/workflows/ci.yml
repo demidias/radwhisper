@@ -40,6 +40,11 @@ jobs:
           ./dist/radwhisper-cli fichier /tmp/rw-modele.aiff | head -8
           # Réductions de bruit : la transcription doit rester correcte
           ./dist/radwhisper-cli fichier /tmp/rw-dictee.aiff --bruit fort | head -6
+          # Dictée au fil de l'eau : pauses de 1 s → un morceau inséré par phrase
+          say -v "$VOICE" -o /tmp/rw-continu.aiff \
+            "Indication deux points contrôle d'un nodule hépatique [[slnc 1000]] à la ligne [[slnc 1000]] le foie est de taille normale virgule sans lésion focale point [[slnc 1000]] nodule du rein droit de 12 millimètres point."
+          ./dist/radwhisper-cli fichier /tmp/rw-continu.aiff --continu | tee /tmp/rw-continu.txt
+          grep -q "rein droit" /tmp/rw-continu.txt || { echo "✗ dictée au fil de l'eau : texte incomplet"; exit 1; }
           if [ -f dist/deepfilter/libdf.dylib ]; then
             set +e
             RADWHISPER_SIGNAUX=1 RUST_BACKTRACE=1 ./dist/radwhisper-cli fichier /tmp/rw-dictee.aiff --bruit deepfilter > /tmp/rw-dfn.txt 2>&1

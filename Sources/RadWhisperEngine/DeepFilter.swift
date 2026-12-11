@@ -137,6 +137,12 @@ public final class DeepFilter {
         }
     }
 
+    /// Audio débruité produit jusqu'ici, à partir de l'échantillon `index`
+    /// (dictée au fil de l'eau). Légèrement en retard sur l'entrée (~40 ms).
+    public func output(from index: Int) -> [Float] {
+        index < output.count ? Array(output[index...]) : []
+    }
+
     /// Termine la dictée et renvoie l'audio 16 kHz débruité.
     public func finish() -> [Float] {
         feed([Float](repeating: 0, count: 1600))   // 100 ms : sortie des derniers échantillons

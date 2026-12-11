@@ -127,6 +127,20 @@
     "exemples_style": 3
   },
 
+  // Dictée au fil de l'eau (aussi : menu ▸ Dictée au fil de l'eau) : chaque phrase
+  // est insérée dès que vous marquez une pause, sans attendre la fin de la dictée.
+  // La correction par l'IA externe ou le LLM local ne s'applique pas dans ce mode.
+  "dictee_continue": {
+    "actif": false,
+    // Pause (ms) qui déclenche l'insertion : plus courte = plus réactif, mais
+    // phrases plus souvent coupées au milieu
+    "pause_ms": 700,
+    // Phrase sans pause plus longue que ceci (s) : coupée au moment le plus calme
+    "duree_max_s": 20,
+    // Aperçu dans l'indicateur des mots en cours de reconnaissance
+    "apercu": true
+  },
+
   "hid": {
     // Boutons d'un micro de dictée USB (SpeechMike, PowerMic…).
     // Plus simple : menu ▸ « Configurer le micro de dictée… » (l'assistant

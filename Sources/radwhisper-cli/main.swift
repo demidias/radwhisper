@@ -17,7 +17,7 @@ func usage() -> Never {
     print("""
     Usage :
       radwhisper-cli texte "<phrase dictée>" [--app <bundle-id>] [--avant "<texte avant le curseur>"]
-      radwhisper-cli fichier <audio> [--repeter N] [--app <bundle-id>] [--modele <nom>] [--bruit aucun|doux|fort|deepfilter]   (macOS)
+      radwhisper-cli fichier <audio> [--repeter N] [--app <bundle-id>] [--modele <nom>] [--bruit aucun|doux|fort|deepfilter] [--continu [--pause ms]]   (macOS)
       radwhisper-cli echantillon <audio> "<texte écrit>" [--sans-ponctuation]          (macOS)
       radwhisper-cli modeles                                                          (macOS)
       radwhisper-cli ia corriger|ameliorer "<texte>"                                  (macOS, IA externe)
@@ -168,6 +168,61 @@ case "fichier":
         print(String(format: "Audio : %.2f s, nettoyage (%@) %.1f ms", Double(audio.count) / 16_000,
                      cleanup.noiseReduction.rawValue, Date().timeIntervalSince(tc) * 1000))
         let prompt = ctx.settings.stt.vocabulaireCommePrompt ? ctx.lexicon.whisperPrompt() : nil
+        if args.contains("--continu") {
+            // Dictée au fil de l'eau simulée : l'audio arrive par tranches de 250 ms
+            let c = ctx.settings.dicteeContinue
+            let pauseMs = Int(option("--pause", in: args) ?? "") ?? c.pauseMs
+            let seg = SpeechSegmenter(pauseMs: pauseMs, maxSeconds: c.dureeMaxS,
+                                      minLevel: Float(ctx.settings.stt.seuilSilence))
+            // Même chaîne que l'app : DeepFilterNet sur le flux, puis nettoyage par morceau
+            var stream = rawAudio
+            var o = cleanup
+            if cleanup.noiseReduction == .deepfilter, let df = DeepFilter() {
+                stream = df.process(rawAudio)
+                o.noiseReduction = .aucun
+            }
+            var eff = ctx.settings.effective(for: option("--app", in: args))
+            let pipeline = TextPipeline(lexicon: ctx.lexicon)
+            var text = ""
+            var cursor = 0, pos = 0
+            var segments: [(Int, Int)] = []
+            while pos < stream.count {
+                pos = min(stream.count, pos + 4_000)
+                if let cut = seg.nextCut(stream[cursor..<pos]) {
+                    segments.append((cursor, cursor + cut))
+                    cursor += cut
+                }
+            }
+            segments.append((cursor, stream.count))
+            print("Pause : \(pauseMs) ms → \(segments.count) morceau(x)")
+            for (a, b) in segments {
+                let part = Array(stream[a..<b])
+                let span = String(format: "%.2f–%.2f s", Double(a) / 16_000, Double(b) / 16_000)
+                guard part.count >= 4_800, seg.hasSpeech(part) else {
+                    print("  [\(span)] silence"); continue
+                }
+                let t1 = Date()
+                let raw = try await tr.transcribe(AudioCleanup.process(part, options: o), language: ctx.settings.stt.langue,
+                                                  prompt: SpeechSegmenter.prompt(vocabulary: prompt, previous: text))
+                let ms = Date().timeIntervalSince(t1) * 1000
+                if let m = ctx.macros.match(raw), case .macro(let macro) = m {
+                    text += macro.body
+                    print("  [\(span)] modèle « \(macro.name) » (\(Int(ms)) ms)")
+                    continue
+                }
+                if eff.post.ponctuationWhisper == "auto",
+                   VoiceCommands.hasPunctuationCommand(raw, pointAlone: eff.post.pointSeul) {
+                    eff.post.ponctuationWhisper = "supprimer"
+                }
+                var t = pipeline.process(raw, settings: eff)
+                if t.trimmingCharacters(in: .whitespaces).isEmpty { continue }
+                t = pipeline.adaptToCursor(t, before: text, settings: eff)
+                text += t
+                print("  [\(span)] \(Int(ms)) ms : « \(raw) » → « \(show(t)) »")
+            }
+            print("Final  :\n\(show(text))")
+            exit(0)
+        }
         for i in 1...max(1, repeatCount) {
             let t1 = Date()
             let raw = try await tr.transcribe(audio, language: ctx.settings.stt.langue, prompt: prompt)

@@ -67,6 +67,11 @@ final class AudioRecorder {
     private(set) var lastStats = Stats()
     /// Audio brut (16 kHz, avant nettoyage) de la dernière capture.
     private(set) var lastRaw: [Float] = []
+    /// Audio de la dernière capture tel que lu par liveAudio : débruité par
+    /// DeepFilterNet s'il était actif, sinon brut.
+    private(set) var lastStream: [Float] = []
+    /// DeepFilterNet actif pour la capture en cours / la dernière capture.
+    private(set) var streamIsDeepFiltered = false
 
     func configure(deviceSubstring: String, alwaysOn: Bool, prerollMs: Int) {
         stopEngine()
@@ -97,6 +102,7 @@ final class AudioRecorder {
             let start = samples
             lock.unlock()
             deepFilterActive = useDeepFilter && deepFilter != nil
+            streamIsDeepFiltered = deepFilterActive
             if deepFilterActive, let df = deepFilter {
                 df.reset()
                 df.feed(start)
@@ -128,6 +134,7 @@ final class AudioRecorder {
         st.seconds = Double(out.count) / 16_000
         lastStats = st
         lastRaw = out
+        lastStream = (denoised?.isEmpty == false) ? denoised! : out
         if st.isSilent && !out.isEmpty {
             Log.app.error("Capture silencieuse : \(st.device, privacy: .public), \(st.sampleRate, privacy: .public) Hz, \(st.channels, privacy: .public) canaux")
         }
@@ -143,6 +150,26 @@ final class AudioRecorder {
     }
 
     func cancel() { _ = end() }
+
+    /// Audio capturé depuis l'échantillon `index`, pendant l'enregistrement
+    /// (dictée au fil de l'eau) : débruité par DeepFilterNet s'il est actif,
+    /// sinon brut. À nettoyer avec `cleanSegment`.
+    func liveAudio(from index: Int) -> [Float] {
+        queue.sync {
+            if deepFilterActive, let df = deepFilter { return df.output(from: index) }
+            lock.lock()
+            defer { lock.unlock() }
+            return index < samples.count ? Array(samples[index...]) : []
+        }
+    }
+
+    /// Nettoyage d'un morceau lu par liveAudio / lastStream.
+    func cleanSegment(_ x: [Float]) -> [Float] {
+        var o = cleanup
+        if streamIsDeepFiltered { o.noiseReduction = .aucun }
+        else if o.noiseReduction == .deepfilter { o.noiseReduction = .doux }
+        return AudioCleanup.process(x, options: o)
+    }
 
     // MARK: - Capture
 

@@ -85,6 +85,18 @@ Fonctionnement :
 - Si vous changez d'application pendant la transcription, rien n'est collé : le texte reste dans **menu ▸ Historique**, où un clic le copie.
 - L'espace initial et la majuscule s'adaptent au texte qui précède le curseur (« …normal, » + « La rate » → « …normal, la rate »).
 
+### Dictée au fil de l'eau
+**Menu ▸ Dictée au fil de l'eau** (ou `config.json ▸ dictee_continue.actif`) : le texte s'insère **à chaque pause**, pendant que vous continuez à parler, comme avec Dragon.
+
+- Une pause de 0,7 s (`pause_ms`) termine une phrase : elle est reconnue puis collée au curseur, en général en moins d'une seconde.
+- L'indicateur affiche les mots en cours de reconnaissance, puis « ✓ » et la dernière phrase insérée.
+- À la fin de la dictée (relâcher la touche ou le bouton), seule la dernière phrase reste à reconnaître.
+- Les commandes vocales, le lexique, les modèles (« insérer modèle… ») et l'adaptation au texte qui précède fonctionnent phrase par phrase.
+- Dès que vous dictez la ponctuation (« virgule », « point »), RadWhisper retire aussi la ponctuation devinée par Whisper dans les phrases suivantes.
+- `Échap` arrête la dictée ; les phrases déjà insérées restent (Cmd+Z dans l'application pour les retirer).
+- La correction par l'IA externe ou le LLM local ne s'applique pas dans ce mode : utilisez « Corriger la sélection » après coup.
+- Si une phrase est souvent coupée au milieu, augmentez `pause_ms` (900–1000) ; pour plus de réactivité, baissez-le (500).
+
 ### Commandes vocales
 | Dites | Résultat |
 |---|---|
@@ -210,6 +222,7 @@ Garde-fous : si les chiffres, la latéralité ou les négations diffèrent du te
 |---|---|
 | `dist/radwhisper-cli texte "foie normal virgule rate normale point"` | post-traitement seul |
 | `dist/radwhisper-cli fichier dictee.m4a --repeter 3` | transcription d'un fichier et mesure de latence (`--bruit aucun\|doux\|fort\|deepfilter`) |
+| `dist/radwhisper-cli fichier dictee.m4a --continu [--pause 700]` | simule la dictée au fil de l'eau : découpage aux pauses, texte de chaque morceau |
 | `dist/radwhisper-cli telecharger` | pré-téléchargement du modèle |
 | `dist/radwhisper-cli llm "texte"` | test du niveau 2 |
 | `dist/radwhisper-cli ia corriger "texte"` · `ia generer IRM "genou" 2` | IA externe (clé : Trousseau ou `ANTHROPIC_API_KEY`) |

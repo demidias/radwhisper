@@ -11,9 +11,22 @@ final class TextInjector {
     private static let transient = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
     private static let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
 
+    /// Restauration en attente : presse-papiers d'origine et numéro de
+    /// version de notre propre contenu.
+    private var pending: (saved: [NSPasteboardItem], ours: Int, work: DispatchWorkItem)?
+
     func paste(_ text: String, restoreAfterMs: Int) {
         let pb = NSPasteboard.general
-        let saved = snapshot(pb)
+        // Insertions rapprochées (dictée au fil de l'eau) : garder le
+        // presse-papiers d'origine, pas notre texte précédent
+        let saved: [NSPasteboardItem]
+        if let p = pending, pb.changeCount == p.ours {
+            p.work.cancel()
+            saved = p.saved
+        } else {
+            saved = snapshot(pb)
+        }
+        pending = nil
 
         pb.clearContents()
         let item = NSPasteboardItem()
@@ -25,12 +38,15 @@ final class TextInjector {
 
         postCommandV()
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(max(50, restoreAfterMs))) {
+        let work = DispatchWorkItem { [weak self] in
+            self?.pending = nil
             // Ne restaure pas si l'utilisateur a copié autre chose entre-temps
             guard pb.changeCount == ours else { return }
             pb.clearContents()
             if !saved.isEmpty { pb.writeObjects(saved) }
         }
+        pending = (saved, ours, work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(max(50, restoreAfterMs)), execute: work)
     }
 
     /// Copie durable (depuis l'historique), sans restauration.

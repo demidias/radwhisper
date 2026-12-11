@@ -57,6 +57,11 @@ func runAll() {
     run("CloudTests.gardeFousFaits") { CloudTests().gardeFousFaits() }
     run("CloudTests.reglages") { try CloudTests().reglages() }
     run("CloudTests.consignes") { CloudTests().consignes() }
+    run("Stream.coupureALaPause") { try StreamTests().coupureALaPause() }
+    run("Stream.pasDeCoupureSansPauseLongue") { StreamTests().pasDeCoupureSansPauseLongue() }
+    run("Stream.coupureForcee") { try StreamTests().coupureForcee() }
+    run("Stream.detectionDeParole") { StreamTests().detectionDeParole() }
+    run("Stream.amorce") { StreamTests().amorce() }
     run("Audio.fftAllerRetour") { AudioTests().fftAllerRetour() }
     run("Audio.passeHaut") { AudioTests().passeHaut() }
     run("Audio.reductionBruit") { AudioTests().reductionBruit() }

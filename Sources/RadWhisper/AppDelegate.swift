@@ -63,6 +63,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         menu.addItem(item(controller.state == .recording ? "Arrêter la dictée" : "Démarrer une dictée",
                           #selector(toggleRecording)))
+        let streaming = item("Dictée au fil de l'eau (insertion à chaque pause)", #selector(toggleStreaming))
+        streaming.state = controller.streamingActive ? .on : .off
+        menu.addItem(streaming)
         let llm = item("Mise en forme par LLM local (niveau 2)", #selector(toggleLLM))
         llm.state = controller.llmActive ? .on : .off
         menu.addItem(llm)
@@ -107,7 +110,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             cm.addItem(disabled("Désactivée dans config.json (ia_externe.actif)"))
         } else {
             cm.addItem(disabled(APIKeyStore.isConfigured ? "Clé API configurée · \(s.iaExterne.modele)" : "Aucune clé API"))
-            let each = item("Corriger et mettre en forme chaque dictée", #selector(toggleCloudDictation))
+            let each = item(controller.streamingActive
+                            ? "Corriger chaque dictée (sans effet au fil de l'eau)"
+                            : "Corriger et mettre en forme chaque dictée", #selector(toggleCloudDictation))
             each.state = controller.cloudDictationActive ? .on : .off
             cm.addItem(each)
             cm.addItem(item("Corriger la sélection (\(s.raccourcis.corrigerSelection))", #selector(correctSelection)))
@@ -259,6 +264,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func selectMicrophone(_ sender: NSMenuItem) {
         controller.selectMicrophone(sender.representedObject as? String ?? "")
+    }
+
+    @objc private func toggleStreaming() {
+        controller.setStreaming(!controller.streamingActive)
     }
 
     @objc private func toggleCloudDictation() {
