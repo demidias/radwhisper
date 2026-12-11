@@ -76,6 +76,8 @@ func process(_ raw: String, ctx: Context, app: String?, before: String?) -> Stri
     return pipeline.adaptToCursor(t, before: before, settings: eff)
 }
 
+// Sortie ligne par ligne, même redirigée (diagnostic en cas d'arrêt brutal)
+setvbuf(stdout, nil, _IOLBF, 0)
 let args = Array(CommandLine.arguments.dropFirst())
 guard let command = args.first else { usage() }
 
@@ -125,6 +127,7 @@ case "fichier":
         let tc = Date()
         let audio: [Float]
         if cleanup.noiseReduction == .deepfilter {
+            print("DeepFilterNet : bibliothèque \(DeepFilter.isAvailable ? "trouvée" : "absente")")
             guard let df = DeepFilter() else {
                 print("✗ DeepFilterNet indisponible (libdf.dylib / modèle introuvables)")
                 exit(1)

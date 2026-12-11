@@ -39,7 +39,12 @@ jobs:
           # Réductions de bruit : la transcription doit rester correcte
           ./dist/radwhisper-cli fichier /tmp/rw-dictee.aiff --bruit fort | head -6
           if [ -f dist/deepfilter/libdf.dylib ]; then
-            ./dist/radwhisper-cli fichier /tmp/rw-dictee.aiff --bruit deepfilter | head -6
+            set +e
+            ./dist/radwhisper-cli fichier /tmp/rw-dictee.aiff --bruit deepfilter > /tmp/rw-dfn.txt 2>&1
+            code=$?
+            head -12 /tmp/rw-dfn.txt
+            echo "code de sortie : $code"
+            [ $code -eq 0 ] || exit 1
           fi
 
       - name: Archive
