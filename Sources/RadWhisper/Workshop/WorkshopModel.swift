@@ -773,7 +773,7 @@ final class WorkshopModel: ObservableObject {
             let total = Double(plan.count + 3)
             var step = 0.0
 
-            func measure(_ c: AppSettings.SpeedChoice) async -> SpeedResult? {
+            @MainActor func measure(_ c: AppSettings.SpeedChoice) async -> SpeedResult? {
                 do {
                     speedStatus = "\(c.label) : chargement…"
                     try await controller.loadComputeForBenchmark(.init(encoder: c.encodeur, decoder: c.decodeur))

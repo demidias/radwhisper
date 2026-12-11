@@ -352,7 +352,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             controller.hud.show(.warning, "Enregistrement impossible : \(error.localizedDescription)", autoHide: 3)
         }
     }
-    @objc private func openTraining() { workshop.show(tab: .training) }
     @objc private func selectModel(_ sender: NSMenuItem) {
         controller.selectModel(sender.representedObject as? String)
     }
