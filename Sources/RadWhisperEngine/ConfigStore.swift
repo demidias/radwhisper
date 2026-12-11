@@ -45,7 +45,7 @@ public enum ConfigStore {
         let fm = FileManager.default
         try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
         guard let src = AppPaths.defaultsDirectory else { return }
-        for name in ["config.json", "lexique.json"] {
+        for name in ["config.json", "lexique.json", "dictionnaire.txt"] {
             let dst = directory.appendingPathComponent(name)
             if !fm.fileExists(atPath: dst.path) {
                 try? fm.copyItem(at: src.appendingPathComponent(name), to: dst)
@@ -54,6 +54,28 @@ public enum ConfigStore {
         if !fm.fileExists(atPath: macrosDirectory.path) {
             try? fm.copyItem(at: src.appendingPathComponent("macros"), to: macrosDirectory)
         }
+    }
+
+    /// Mot du français courant (correcteur du système, fourni par l'app).
+    nonisolated(unsafe) public static var commonWordChecker: (@Sendable (String) -> Bool)?
+
+    /// Dictionnaire de radiologie (fourni avec l'app, mis à jour avec elle),
+    /// dictionnaire personnel (dictionnaire.txt) et vocabulaire du lexique.
+    public static var userDictionaryURL: URL { directory.appendingPathComponent("dictionnaire.txt") }
+
+    public static func loadSpeller(lexicon: Lexicon) -> MedicalSpeller {
+        var terms: [String] = []
+        if let src = AppPaths.defaultsDirectory,
+           let t = try? String(contentsOf: src.appendingPathComponent("dictionnaire-radiologie.txt"), encoding: .utf8) {
+            terms += MedicalSpeller.parse(t)
+        }
+        if let t = try? String(contentsOf: userDictionaryURL, encoding: .utf8) {
+            terms += MedicalSpeller.parse(t)
+        }
+        terms += lexicon.terms.flatMap { $0.split(separator: " ").map(String.init) }
+        var speller = MedicalSpeller(terms: terms)
+        speller.isCommonWord = commonWordChecker
+        return speller
     }
 
     public static func load() -> LoadedConfig {
@@ -69,6 +91,8 @@ public enum ConfigStore {
         if let d = try? Data(contentsOf: directory.appendingPathComponent("lexique.json")) {
             do { lexicon = try Lexicon(jsonData: d) } catch { warnings.append("lexique.json invalide : \(error)") }
         }
+
+        lexicon.speller = loadSpeller(lexicon: lexicon)
 
         let macros = MacroLibrary.load(directory: macrosDirectory)
         return LoadedConfig(settings: settings, lexicon: lexicon, macros: macros, warnings: warnings)

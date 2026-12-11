@@ -194,6 +194,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         menu.addItem(item("Atelier d'entraînement…", #selector(openWorkshop)))
         menu.addItem(.separator())
+        let speller = controller.config.lexicon.speller
+        menu.addItem(item(s.postprocess.orthographeMedicale
+                          ? "Orthographe médicale (\(speller.count) termes) : dictionnaire personnel…"
+                          : "Orthographe médicale désactivée (config.json) : dictionnaire personnel…",
+                          #selector(openUserDictionary)))
         menu.addItem(item("Ouvrir le dossier de configuration", #selector(openConfig)))
         menu.addItem(item("Recharger la configuration", #selector(reload)))
 
@@ -347,6 +352,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func openTraining() { workshop.show(tab: .training) }
     @objc private func selectModel(_ sender: NSMenuItem) {
         controller.selectModel(sender.representedObject as? String)
+    }
+
+    @objc private func openUserDictionary() {
+        ConfigStore.installDefaultsIfNeeded()
+        NSWorkspace.shared.open(ConfigStore.userDictionaryURL)
+        controller.hud.show(.info, "Un terme par ligne ; puis menu ▸ Recharger la configuration", autoHide: 4)
     }
 
     @objc private func openConfig() {

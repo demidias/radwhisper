@@ -1,0 +1,15 @@
+# Votre dictionnaire médical personnel (complète le dictionnaire de radiologie
+# fourni avec RadWhisper, plus de 1 000 termes).
+#
+# Un terme par ligne, avec la bonne orthographe et les bons accents. Les mots
+# proches mal écrits par la reconnaissance vocale seront corrigés :
+#   « spondylolisthesis » → « spondylolisthésis », « hypoechogene » → « hypoéchogène »
+# Pluriels et féminins (-s, -x, -e, -es) suivent automatiquement.
+# Mots simples uniquement (au moins 5 lettres) : pour une expression ou un
+# acronyme, utilisez plutôt lexique.json (« remplacements »).
+#
+# Après modification : menu ▸ Recharger la configuration.
+
+# Exemples (retirez le « # » pour les activer) :
+# angiomyolipome
+# lymphangioléiomyomatose

@@ -98,8 +98,11 @@ public struct AppSettings: Codable, Sendable, Equatable {
         public var supprimerHesitations = true
         public var majuscules = true
         public var espacePonctuationHaute = "insecable"
+        /// Corrige l'orthographe des termes médicaux (dictionnaire de radiologie)
+        public var orthographeMedicale = true
         public init() {}
         enum CodingKeys: String, CodingKey {
+            case orthographeMedicale = "orthographe_medicale"
             case commandesVocales = "commandes_vocales", ponctuationWhisper = "ponctuation_whisper"
             case pointSeul = "point_seul", supprimerHesitations = "supprimer_hesitations", majuscules
             case espacePonctuationHaute = "espace_ponctuation_haute"

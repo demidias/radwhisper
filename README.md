@@ -130,6 +130,16 @@ Dites **« insérer modèle *nom* »**, par exemple « insérer modèle écho ab
 - `remplacements` : corrections systématiques, par exemple `"bi rads": "BI-RADS"` ou `"hypo échogène": "hypoéchogène"`.
 - `regex` : règles avancées, par exemple `"(\\d+) millimètres"` → `"$1 mm"`. **Sécurité** : une règle qui ferait disparaître ou modifierait un chiffre est ignorée.
 
+### Orthographe médicale
+RadWhisper corrige l'orthographe des termes médicaux que Whisper écrit presque juste, d'après un **dictionnaire de radiologie** de plus de 1 000 termes (anatomie, sémiologie, pathologie, technique) :
+- accents et lettres doublées : « spondylolisthesis » → « spondylolisthésis », « hypoechogene » → « hypoéchogène », « adenopathies » → « adénopathies » ;
+- ph/f, th/t, y/i, et une lettre de différence sur les mots longs (« pneumathose » → « pneumatose ») ;
+- pluriels et féminins conservés.
+
+Garde-fous : un mot connu du correcteur orthographique français de macOS n'est jamais modifié (« cote » reste « cote »), ni un mot qui ressemble à plusieurs termes, ni les acronymes en capitales.
+
+Ajoutez vos propres termes dans **menu ▸ Orthographe médicale : dictionnaire personnel…** (`dictionnaire.txt`, un terme par ligne), puis **Recharger la configuration**. Le vocabulaire de `lexique.json` en fait aussi partie. Désactivation : `config.json ▸ postprocess.orthographe_medicale`.
+
 ### Profils par application
 Dans `config.json`, la section `"profils"` adapte le traitement à l'application au premier plan, désignée par son identifiant de bundle :
 ```json

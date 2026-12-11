@@ -2,6 +2,20 @@ import AppKit
 import RadWhisperCore
 import RadWhisperEngine
 
+/// Correcteur orthographique français du système : un mot qu'il connaît
+/// n'est jamais « corrigé » par le dictionnaire médical (cote ≠ côte).
+@MainActor
+enum FrenchSpelling {
+    static let language: String? = NSSpellChecker.shared.availableLanguages.first { $0.hasPrefix("fr") }
+
+    static func isCommon(_ word: String) -> Bool {
+        guard let language else { return false }
+        let r = NSSpellChecker.shared.checkSpelling(of: word, startingAt: 0, language: language, wrap: false,
+                                                    inSpellDocumentWithTag: 0, wordCount: nil)
+        return r.location == NSNotFound
+    }
+}
+
 /// Chef d'orchestre : écoute → transcription → post-traitement → insertion.
 @MainActor
 final class DictationController {
@@ -33,6 +47,10 @@ final class DictationController {
     private var learningHID = false
 
     init() {
+        ConfigStore.commonWordChecker = { word in
+            guard Thread.isMainThread else { return false }
+            return MainActor.assumeIsolated { FrenchSpelling.isCommon(word) }
+        }
         config = ConfigStore.load()
         history = DictationHistory(capacity: config.settings.general.tailleHistorique)
     }

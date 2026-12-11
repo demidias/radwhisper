@@ -45,6 +45,7 @@ public struct TextPipeline: Sendable {
         if strip { t = VoiceCommands.stripWhisperPunctuation(t, protected: lexicon.protectedWords) }
         if p.commandesVocales { t = VoiceCommands.apply(t, pointAlone: p.pointSeul) }
         t = lexicon.apply(t)
+        if p.orthographeMedicale { t = lexicon.speller.correct(t) }
         t = VoiceCommands.render(t)
         return finalize(t, settings: settings)
     }

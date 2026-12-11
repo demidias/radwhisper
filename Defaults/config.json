@@ -86,7 +86,10 @@
     "supprimer_hesitations": true,
     "majuscules": true,
     // Espace avant ; : ! ? » et après « : "insecable", "insecable_fine", "normale", "aucune"
-    "espace_ponctuation_haute": "insecable"
+    "espace_ponctuation_haute": "insecable",
+    // Corrige l'orthographe des termes médicaux mal écrits (accents, lettres doublées…)
+    // d'après le dictionnaire de radiologie et votre dictionnaire.txt
+    "orthographe_medicale": true
   },
 
   "llm": {

@@ -37,6 +37,10 @@ jobs:
           say -v "$VOICE" -o /tmp/rw-modele.aiff "Insérer modèle écho abdominale normale."
           ./dist/radwhisper-cli telecharger
           ./dist/radwhisper-cli fichier /tmp/rw-dictee.aiff --repeter 3
+          # Orthographe médicale (dictionnaire de radiologie)
+          ./dist/radwhisper-cli texte "spondylolisthesis L5 S1 virgule nodule hypoechogene sans adenopathie point" | tee /tmp/rw-ortho.txt
+          grep -qi "spondylolisthésis" /tmp/rw-ortho.txt && grep -q "hypoéchogène" /tmp/rw-ortho.txt && grep -q "adénopathie" /tmp/rw-ortho.txt \
+            || { echo "✗ orthographe médicale non appliquée"; exit 1; }
           ./dist/radwhisper-cli fichier /tmp/rw-modele.aiff | head -8
           # Réductions de bruit : la transcription doit rester correcte
           ./dist/radwhisper-cli fichier /tmp/rw-dictee.aiff --bruit fort | head -6

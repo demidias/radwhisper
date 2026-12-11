@@ -26,6 +26,8 @@ public struct Lexicon: Sendable {
     private let rules: [(Rx, String)]
     /// Mots dont la casse ne doit pas être modifiée (acronymes, noms propres).
     public let protectedWords: Set<String>
+    /// Orthographe médicale (dictionnaire de radiologie, chargé par l'app)
+    public var speller = MedicalSpeller.empty
 
     public static let empty = Lexicon(vocabulary: [], replacements: [:], regex: [])
 

@@ -50,8 +50,11 @@ func loadContext() -> Context {
         .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Defaults")
     let settings = (try? String(contentsOf: repo.appendingPathComponent("config.json"), encoding: .utf8))
         .flatMap { try? AppSettings.load(jsonc: $0) } ?? AppSettings()
-    let lexicon = (try? Data(contentsOf: repo.appendingPathComponent("lexique.json")))
+    var lexicon = (try? Data(contentsOf: repo.appendingPathComponent("lexique.json")))
         .flatMap { try? Lexicon(jsonData: $0) } ?? .empty
+    if let t = try? String(contentsOf: repo.appendingPathComponent("dictionnaire-radiologie.txt"), encoding: .utf8) {
+        lexicon.speller = MedicalSpeller(terms: MedicalSpeller.parse(t) + lexicon.terms)
+    }
     return Context(settings: settings, lexicon: lexicon,
                    macros: MacroLibrary.load(directory: repo.appendingPathComponent("macros")))
     #endif
