@@ -1,0 +1,12 @@
+# alias: radio thorax normale, radio pulmonaire normale, thorax normal
+RADIOGRAPHIE THORACIQUE DE FACE
+
+Indication : [indication]
+
+Résultats :
+Parenchyme pulmonaire sans opacité focale ni syndrome interstitiel.
+Pas d'épanchement pleural. Pas de pneumothorax.
+Silhouette cardiomédiastinale de taille et de morphologie normales.
+Cadre osseux visualisé sans anomalie.
+
+Conclusion : [conclusion]

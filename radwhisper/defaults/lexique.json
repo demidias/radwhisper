@@ -1,0 +1,38 @@
+{
+  "_aide": "vocabulaire : termes passés à Whisper pour l'orienter (≈ 150 mots max). remplacements : corrections appliquées après transcription (insensible à la casse, mot entier, la plus longue expression d'abord). regex : remplacements avancés (syntaxe Python).",
+  "vocabulaire": [
+    "TDM", "IRM", "échographie", "scanner", "BI-RADS", "TI-RADS", "PI-RADS", "LI-RADS",
+    "hépatomégalie", "splénomégalie", "stéatose", "cholécystite", "lithiase", "cholédoque",
+    "pancréas", "surrénale", "adénomégalie", "épanchement", "pleural", "péricardique",
+    "parenchyme", "hypoéchogène", "hyperéchogène", "isoéchogène", "anéchogène",
+    "hypodense", "hyperdense", "rehaussement", "T1", "T2", "FLAIR", "diffusion", "ADC",
+    "verre dépoli", "condensation", "atélectasie", "nodule", "micronodule", "emphysème",
+    "thoraco-abdomino-pelvien", "injection de produit de contraste iodé", "gadolinium",
+    "Doppler", "Fazekas", "spondylodiscite", "discopathie", "uncarthrose", "foraminal"
+  ],
+  "remplacements": {
+    "bi rads": "BI-RADS",
+    "birads": "BI-RADS",
+    "ti rads": "TI-RADS",
+    "tirads": "TI-RADS",
+    "pi rads": "PI-RADS",
+    "li rads": "LI-RADS",
+    "t d m": "TDM",
+    "i r m": "IRM",
+    "thoraco abdomino pelvien": "thoraco-abdomino-pelvien",
+    "thoraco-abdomino pelvien": "thoraco-abdomino-pelvien",
+    "abdomino pelvien": "abdomino-pelvien",
+    "hypo échogène": "hypoéchogène",
+    "hyper échogène": "hyperéchogène",
+    "iso échogène": "isoéchogène",
+    "an échogène": "anéchogène",
+    "hypo dense": "hypodense",
+    "hyper dense": "hyperdense",
+    "doppler": "Doppler",
+    "flair": "FLAIR"
+  },
+  "regex": [
+    { "motif": "\\b(\\d+)\\s*(?:millimètres|millimètre|mm)\\b", "remplacement": "\\1 mm" },
+    { "motif": "\\b(\\d+)\\s*(?:centimètres|centimètre|cm)\\b", "remplacement": "\\1 cm" }
+  ]
+}

@@ -1,0 +1,10 @@
+# alias: courrier, lettre confrère, courrier au confrère
+Cher confrère,
+
+Je vous remercie de m'avoir adressé [nom du patient] pour [motif].
+
+[...]
+
+Je reste à votre disposition pour tout renseignement complémentaire.
+
+Bien confraternellement,

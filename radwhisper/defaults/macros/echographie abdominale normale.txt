@@ -1,0 +1,14 @@
+# alias: écho abdo normale, échographie abdominale, écho abdominale
+ÉCHOGRAPHIE ABDOMINALE
+
+Indication : [indication]
+
+Résultats :
+Foie de taille normale ([...] cm sur la ligne médioclaviculaire), de contours réguliers et d'échostructure homogène. Pas de lésion focale décelable.
+Vésicule biliaire alithiasique, à paroi fine. Voies biliaires intra- et extrahépatiques non dilatées.
+Pancréas visualisé sans anomalie.
+Rate homogène, de taille normale ([...] cm).
+Reins de taille normale (droit [...] cm, gauche [...] cm), bien différenciés, sans dilatation des cavités pyélocalicielles.
+Pas d'épanchement intrapéritonéal.
+
+Conclusion : [conclusion]
