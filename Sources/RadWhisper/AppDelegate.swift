@@ -65,6 +65,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let llm = item("Mise en forme par LLM local (niveau 2)", #selector(toggleLLM))
         llm.state = controller.llmActive ? .on : .off
         menu.addItem(llm)
+        // Micro
+        let micItem = NSMenuItem(title: "Micro : \(controller.microphoneName ?? "par défaut du système")",
+                                 action: nil, keyEquivalent: "")
+        let mic = NSMenu()
+        let def = item("Micro par défaut du système", #selector(selectMicrophone(_:)))
+        def.representedObject = ""
+        def.state = controller.microphoneName == nil ? .on : .off
+        mic.addItem(def)
+        mic.addItem(.separator())
+        for name in controller.availableMicrophones {
+            let it = item(name, #selector(selectMicrophone(_:)))
+            it.representedObject = name
+            it.state = controller.microphoneName == name ? .on : .off
+            mic.addItem(it)
+        }
+        micItem.submenu = mic
+        menu.addItem(micItem)
+
         // IA externe (API Claude) : uniquement à la demande
         let cloudItem = NSMenuItem(title: "IA externe (Claude)", action: nil, keyEquivalent: "")
         let cm = NSMenu()
@@ -203,6 +221,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func openWorkshop() { workshop.show() }
+
+    @objc private func selectMicrophone(_ sender: NSMenuItem) {
+        controller.selectMicrophone(sender.representedObject as? String ?? "")
+    }
 
     @objc private func toggleCloudDictation() {
         let on = !controller.cloudDictationActive

@@ -56,7 +56,7 @@ final class DictationController {
         let invalid = hotkeys.configure(settings.raccourcis)
         if !invalid.isEmpty { hud.show(.warning, "Raccourci(s) invalide(s) : \(invalid.joined(separator: ", "))", autoHide: 6) }
         startHotkeysOrWaitForPermission()
-        recorder.configure(deviceSubstring: settings.audio.peripherique,
+        recorder.configure(deviceSubstring: microphoneSetting,
                            alwaysOn: settings.audio.toujoursOuvert, prerollMs: settings.audio.prerollMs)
         startHID()
     }
@@ -407,6 +407,35 @@ final class DictationController {
                 AccessibilityBridge.selectField(forward: true, limitTo: limit)
             }
         }
+    }
+
+    // MARK: - Micro
+
+    /// Micro choisi dans le menu (nil = config.json ; "" = micro par défaut du système).
+    var microphoneOverride: String? {
+        get { UserDefaults.standard.string(forKey: "audio.micro") }
+        set {
+            if let v = newValue { UserDefaults.standard.set(v, forKey: "audio.micro") }
+            else { UserDefaults.standard.removeObject(forKey: "audio.micro") }
+        }
+    }
+
+    private var microphoneSetting: String { microphoneOverride ?? settings.audio.peripherique }
+
+    /// Nom du micro utilisé (nil = micro par défaut du système).
+    var microphoneName: String? { recorder.deviceName }
+
+    var availableMicrophones: [String] { AudioRecorder.inputDevices().map(\.1) }
+
+    func selectMicrophone(_ name: String) {
+        guard state != .recording, state != .processing else {
+            hud.show(.warning, "Terminez la dictée avant de changer de micro", autoHide: 2)
+            return
+        }
+        microphoneOverride = name
+        recorder.configure(deviceSubstring: name, alwaysOn: settings.audio.toujoursOuvert,
+                           prerollMs: settings.audio.prerollMs)
+        hud.show(.info, "Micro : \(recorder.deviceName ?? "micro par défaut du système")", autoHide: 2)
     }
 
     // MARK: - IA externe

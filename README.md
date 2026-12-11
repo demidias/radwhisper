@@ -149,7 +149,7 @@ Activez-le ensuite par **menu ▸ Mise en forme par LLM local**, ou avec `"actif
   ```
 
 ## 5. Micro de dictée USB (SpeechMike, PowerMic)
-1. Choisir le micro pour l'audio : `"audio": { "peripherique": "SpeechMike" }` (une partie de son nom suffit).
+1. Choisir le micro : **menu ▸ Micro** (ou `"audio": { "peripherique": "SpeechMike" }` dans config.json, une partie du nom suffit).
 2. Trouver les identifiants : **menu ▸ Périphériques USB/HID connectés…** affiche `vendor_id` et `product_id`.
 3. Renseigner la section `hid` de `config.json` (`"actif": true`, `vendor_id`, `product_id`), recharger la configuration, puis choisir **menu ▸ Identifier les boutons du micro USB…** et presser chaque bouton. Le HUD affiche son code, par exemple `0xff00:0x3 = 1`.
 4. Associer chaque code à une action :
