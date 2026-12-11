@@ -23,6 +23,7 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN/RadWhisper" "$APP/Contents/MacOS/RadWhisper"
 cp -R Defaults "$APP/Contents/Resources/Defaults"
+cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 # Scripts d'entraînement (l'environnement Python est installé au 1er usage)
 mkdir -p "$APP/Contents/Resources/training"
 cp training/run.sh training/requirements.txt training/*.py "$APP/Contents/Resources/training/"
