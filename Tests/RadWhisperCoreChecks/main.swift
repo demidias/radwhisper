@@ -8,11 +8,13 @@ import Foundation
 nonisolated(unsafe) var failures = 0
 nonisolated(unsafe) var current = ""
 
-func expect(_ cond: @autoclosure () throws -> Bool, file: StaticString = #fileID, line: UInt = #line) {
+func expect(_ cond: @autoclosure () throws -> Bool, _ message: @autoclosure () -> String = "",
+            file: StaticString = #fileID, line: UInt = #line) {
     let ok = (try? cond()) ?? false
     if !ok {
         failures += 1
-        print("  ✘ \(current) — \(file):\(line)")
+        let m = message()
+        print("  ✘ \(current) — \(file):\(line)\(m.isEmpty ? "" : " — " + m)")
     }
 }
 
@@ -55,6 +57,12 @@ func runAll() {
     run("CloudTests.gardeFousFaits") { CloudTests().gardeFousFaits() }
     run("CloudTests.reglages") { try CloudTests().reglages() }
     run("CloudTests.consignes") { CloudTests().consignes() }
+    run("Audio.fftAllerRetour") { AudioTests().fftAllerRetour() }
+    run("Audio.passeHaut") { AudioTests().passeHaut() }
+    run("Audio.reductionBruit") { AudioTests().reductionBruit() }
+    run("Audio.casLimites") { AudioTests().casLimites() }
+    run("Audio.normalisation") { AudioTests().normalisation() }
+    run("Audio.reglagesAudio") { try AudioTests().reglagesAudio() }
     run("CloudContext.consignesPersonnelles") { CloudContextTests().consignesPersonnelles() }
     run("CloudContext.choixModeles") { CloudContextTests().choixModeles() }
     run("CloudContext.consignesSysteme") { CloudContextTests().consignesSysteme() }

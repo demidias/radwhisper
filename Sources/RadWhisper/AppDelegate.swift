@@ -82,6 +82,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         micItem.submenu = mic
         menu.addItem(micItem)
+        // Réduction du bruit
+        let noiseItem = NSMenuItem(title: "Réduction du bruit : \(controller.noiseReduction.label)", action: nil, keyEquivalent: "")
+        let nm = NSMenu()
+        for st in AudioCleanup.Strength.allCases {
+            let it = item(st.label, #selector(selectNoise(_:)))
+            it.representedObject = st.rawValue
+            it.state = controller.noiseReduction == st ? .on : .off
+            nm.addItem(it)
+        }
+        nm.addItem(.separator())
+        nm.addItem(disabled("Passe-haut et normalisation : config.json ▸ audio"))
+        noiseItem.submenu = nm
+        menu.addItem(noiseItem)
 
         // IA externe (API Claude) : uniquement à la demande
         let cloudItem = NSMenuItem(title: "IA externe (Claude)", action: nil, keyEquivalent: "")
@@ -325,6 +338,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func openConfig() {
         ConfigStore.installDefaultsIfNeeded()
         NSWorkspace.shared.open(ConfigStore.directory)
+    }
+
+    @objc private func selectNoise(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let st = AudioCleanup.Strength(rawValue: raw) else { return }
+        controller.selectNoiseReduction(st)
     }
 
     @objc private func setupHID() {

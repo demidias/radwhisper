@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreAudio
 import Foundation
+import RadWhisperCore
 
 /// Capture micro → mono 16 kHz Float32 (format attendu par Whisper).
 ///
@@ -28,6 +29,8 @@ final class AudioRecorder {
     private(set) var level: Float = 0
 
     var deviceName: String?
+    /// Nettoyage appliqué à l'audio rendu par end() (dictée et atelier).
+    var cleanup = AudioCleanup.Options()
 
     func configure(deviceSubstring: String, alwaysOn: Bool, prerollMs: Int) {
         stopEngine()
@@ -84,7 +87,7 @@ final class AudioRecorder {
         samples = []
         lock.unlock()
         if !alwaysOn { stopEngine() }
-        return out
+        return AudioCleanup.process(out, options: cleanup)
     }
 
     func cancel() { _ = end() }

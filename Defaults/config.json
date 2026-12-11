@@ -37,7 +37,15 @@
     // true : micro ouvert en permanence avec pré-enregistrement (aucun début de mot
     // coupé ; l'indicateur orange de macOS reste allumé)
     "toujours_ouvert": false,
-    "preroll_ms": 300
+    "preroll_ms": 300,
+    // Nettoyage du son avant la reconnaissance (aussi : menu ▸ Réduction du bruit)
+    // "aucun", "doux" (conseillé : bruit de fond atténué de 12 dB au plus) ou
+    // "fort" (environnement bruyant ; peut légèrement altérer la voix)
+    "reduction_bruit": "doux",
+    // Coupe les graves sous 100 Hz : ventilation, ronflement électrique, chocs
+    "passe_haut": true,
+    // Ramène une voix faible ou lointaine à un niveau régulier
+    "normaliser": true
   },
 
   "raccourcis": {

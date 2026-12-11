@@ -148,6 +148,14 @@ Activez-le ensuite par **menu ▸ Mise en forme par LLM local**, ou avec `"actif
   dist/radwhisper-cli llm "euh le foie est euh normal"
   ```
 
+## 4 bis. Réduction du bruit
+Avant la reconnaissance, l'audio est nettoyé (**menu ▸ Réduction du bruit**, ou `config.json` ▸ `audio`) :
+- **passe-haut 100 Hz** (`passe_haut`) : ventilation, ronflement électrique, chocs sur le micro ;
+- **réduction du bruit de fond** (`reduction_bruit`) : estimé sur les passages calmes de chaque dictée puis atténué. Choix : `doux` (conseillé, 12 dB au plus), `fort` (18 dB au plus, salle bruyante) ou `aucun`. Un débruitage plus agressif abîme la voix et fait plus d'erreurs de reconnaissance qu'il n'en évite ;
+- **normalisation** (`normaliser`) : une voix faible ou éloignée est ramenée à un niveau régulier.
+
+Le même nettoyage s'applique aux enregistrements de l'atelier : le modèle entraîné apprend sur le même son qu'en dictée. Un micro de dictée tenu près de la bouche (SpeechMike) reste la meilleure protection contre le bruit.
+
 ## 5. Micro de dictée USB (SpeechMike, PowerMic)
 **Menu ▸ Configurer le micro de dictée (SpeechMike, PowerMic)…** : l'assistant
 1. détecte le micro (Philips, Nuance, Olympus, ou choix dans la liste des périphériques USB) ;

@@ -36,6 +36,8 @@ jobs:
           ./dist/radwhisper-cli telecharger
           ./dist/radwhisper-cli fichier /tmp/rw-dictee.aiff --repeter 3
           ./dist/radwhisper-cli fichier /tmp/rw-modele.aiff | head -8
+          # Réduction de bruit forte : la transcription doit rester correcte
+          ./dist/radwhisper-cli fichier /tmp/rw-dictee.aiff --bruit fort | head -6
 
       - name: Archive
         run: |

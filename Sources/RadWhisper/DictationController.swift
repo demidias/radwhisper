@@ -58,6 +58,7 @@ final class DictationController {
         startHotkeysOrWaitForPermission()
         recorder.configure(deviceSubstring: microphoneSetting,
                            alwaysOn: settings.audio.toujoursOuvert, prerollMs: settings.audio.prerollMs)
+        recorder.cleanup = settings.audio.cleanupOptions(strength: noiseOverride)
         startHID()
     }
 
@@ -456,6 +457,22 @@ final class DictationController {
         recorder.configure(deviceSubstring: name, alwaysOn: settings.audio.toujoursOuvert,
                            prerollMs: settings.audio.prerollMs)
         hud.show(.info, "Micro : \(recorder.deviceName ?? "micro par défaut du système")", autoHide: 2)
+    }
+
+    // MARK: - Réduction du bruit
+
+    /// Choix du menu (nil = config.json).
+    private var noiseOverride: String? {
+        get { UserDefaults.standard.string(forKey: "audio.bruit") }
+        set { UserDefaults.standard.set(newValue, forKey: "audio.bruit") }
+    }
+
+    var noiseReduction: AudioCleanup.Strength { recorder.cleanup.noiseReduction }
+
+    func selectNoiseReduction(_ s: AudioCleanup.Strength) {
+        noiseOverride = s.rawValue
+        recorder.cleanup = settings.audio.cleanupOptions(strength: s.rawValue)
+        hud.show(.info, "Réduction du bruit : \(s.label)", autoHide: 2)
     }
 
     // MARK: - IA externe

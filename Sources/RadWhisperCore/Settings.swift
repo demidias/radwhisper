@@ -48,8 +48,20 @@ public struct AppSettings: Codable, Sendable, Equatable {
         public var peripherique = ""
         public var toujoursOuvert = false
         public var prerollMs = 300
+        /// "aucun", "doux" ou "fort"
+        public var reductionBruit = "doux"
+        public var passeHaut = true
+        public var normaliser = true
         enum CodingKeys: String, CodingKey {
             case peripherique, toujoursOuvert = "toujours_ouvert", prerollMs = "preroll_ms"
+            case reductionBruit = "reduction_bruit", passeHaut = "passe_haut", normaliser
+        }
+
+        /// Options de nettoyage ; `strength` remplace reduction_bruit (choix du menu).
+        public func cleanupOptions(strength: String? = nil) -> AudioCleanup.Options {
+            AudioCleanup.Options(highPass: passeHaut,
+                                 noiseReduction: AudioCleanup.Strength(rawValue: strength ?? reductionBruit) ?? .doux,
+                                 normalize: normaliser)
         }
     }
 
