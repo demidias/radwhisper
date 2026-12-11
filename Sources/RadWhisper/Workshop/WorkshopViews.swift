@@ -1,4 +1,5 @@
 import RadWhisperCore
+import RadWhisperEngine
 import SwiftUI
 
 struct WorkshopView: View {
@@ -464,9 +465,7 @@ struct TrainingTab: View {
                 modelRow(name: "Modèle de base", detail: configured, isActive: active == configured,
                          use: { model.useModel(nil) }, delete: nil)
                 ForEach(ModelCatalog.personalModels()) { p in
-                    modelRow(name: p.name, detail: p.report.map { r in
-                                 "\(r.summary) · \(r.echantillonsEntrainement ?? 0) exemples"
-                             } ?? "",
+                    modelRow(name: p.name, detail: Self.detail(p.report),
                              isActive: active == p.name,
                              use: { model.useModel(p.name) },
                              delete: { model.deleteModel(p.name) })
@@ -499,6 +498,12 @@ struct TrainingTab: View {
             Text(value).font(.title2.monospacedDigit())
             Text(title).font(.caption).foregroundStyle(.secondary)
         }
+    }
+
+    static func detail(_ r: TrainingReport?) -> String {
+        guard let r else { return "" }
+        let n = r.echantillonsEntrainement ?? 0
+        return r.summary + " · \(n) exemples"
     }
 
     static func elapsed(_ s: TimeInterval) -> String {
