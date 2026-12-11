@@ -1,1 +1,146 @@
-// placeholder, remplacé plus bas
+import Foundation
+import RadWhisperCore
+#if canImport(RadWhisperEngine)
+import RadWhisperEngine
+#endif
+
+// Outil de test et de diagnostic, sans micro ni interface.
+//
+//   radwhisper-cli texte "le foie est normal virgule la rate aussi point" [--app com.apple.mail] [--avant "texte"]
+//   radwhisper-cli fichier dictee.wav [--repeter 3]       (macOS)
+//   radwhisper-cli telecharger [modele]                   (macOS)
+//   radwhisper-cli llm "texte"                            (macOS, serveur LLM local requis)
+
+func usage() -> Never {
+    print("""
+    Usage :
+      radwhisper-cli texte "<phrase dictée>" [--app <bundle-id>] [--avant "<texte avant le curseur>"]
+      radwhisper-cli fichier <audio> [--repeter N] [--app <bundle-id>]   (macOS)
+      radwhisper-cli telecharger [modèle]                                (macOS)
+      radwhisper-cli llm "<texte>"                                       (macOS)
+    """)
+    exit(2)
+}
+
+func option(_ name: String, in args: [String]) -> String? {
+    guard let i = args.firstIndex(of: name), i + 1 < args.count else { return nil }
+    return args[i + 1]
+}
+
+struct Context {
+    var settings: AppSettings
+    var lexicon: Lexicon
+    var macros: MacroLibrary
+}
+
+func loadContext() -> Context {
+    #if canImport(RadWhisperEngine)
+    let c = ConfigStore.load()
+    for w in c.warnings { FileHandle.standardError.write(Data("⚠︎ \(w)\n".utf8)) }
+    return Context(settings: c.settings, lexicon: c.lexicon, macros: c.macros)
+    #else
+    let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Defaults")
+    let settings = (try? String(contentsOf: repo.appendingPathComponent("config.json"), encoding: .utf8))
+        .flatMap { try? AppSettings.load(jsonc: $0) } ?? AppSettings()
+    let lexicon = (try? Data(contentsOf: repo.appendingPathComponent("lexique.json")))
+        .flatMap { try? Lexicon(jsonData: $0) } ?? .empty
+    return Context(settings: settings, lexicon: lexicon,
+                   macros: MacroLibrary.load(directory: repo.appendingPathComponent("macros")))
+    #endif
+}
+
+func show(_ s: String) -> String {
+    s.replacingOccurrences(of: "\n", with: "⏎\n").replacingOccurrences(of: "\u{00A0}", with: "·")
+        .replacingOccurrences(of: "\u{202F}", with: "‧")
+}
+
+/// Traitement complet d'une transcription brute (macro ou niveau 1).
+func process(_ raw: String, ctx: Context, app: String?, before: String?) -> String {
+    if let m = ctx.macros.match(raw) {
+        switch m {
+        case .macro(let macro): return "[modèle « \(macro.name) »]\n" + macro.body
+        case .notFound(let q): return "[modèle introuvable : « \(q) »]"
+        }
+    }
+    let eff = ctx.settings.effective(for: app)
+    let pipeline = TextPipeline(lexicon: ctx.lexicon)
+    let t = pipeline.process(raw, settings: eff)
+    return pipeline.adaptToCursor(t, before: before, settings: eff)
+}
+
+let args = Array(CommandLine.arguments.dropFirst())
+guard let command = args.first else { usage() }
+
+switch command {
+case "texte":
+    guard args.count >= 2 else { usage() }
+    let ctx = loadContext()
+    let out = process(args[1], ctx: ctx, app: option("--app", in: args), before: option("--avant", in: args))
+    print(show(out))
+
+#if canImport(RadWhisperEngine)
+case "telecharger":
+    let ctx = loadContext()
+    let model = args.count >= 2 ? args[1] : ctx.settings.stt.modele
+    print("Téléchargement / chargement de \(model)…")
+    let t0 = Date()
+    let tr = Transcriber()
+    do {
+        try await tr.load(model: model, offline: false)
+        print(String(format: "✓ Modèle prêt (%.1f s) : %@", Date().timeIntervalSince(t0),
+                     Transcriber.localFolder(for: model) ?? "?"))
+    } catch {
+        print("✗ \(error.localizedDescription)")
+        exit(1)
+    }
+
+case "fichier":
+    guard args.count >= 2 else { usage() }
+    let ctx = loadContext()
+    let repeatCount = Int(option("--repeter", in: args) ?? "1") ?? 1
+    let tr = Transcriber()
+    do {
+        let t0 = Date()
+        try await tr.load(model: ctx.settings.stt.modele, offline: ctx.settings.stt.horsLigne)
+        print(String(format: "Chargement du modèle : %.2f s", Date().timeIntervalSince(t0)))
+        let audio = try Transcriber.loadAudioFile(args[1])
+        print(String(format: "Audio : %.2f s", Double(audio.count) / 16_000))
+        let prompt = ctx.settings.stt.vocabulaireCommePrompt ? ctx.lexicon.whisperPrompt() : nil
+        for i in 1...max(1, repeatCount) {
+            let t1 = Date()
+            let raw = try await tr.transcribe(audio, language: ctx.settings.stt.langue, prompt: prompt)
+            let t2 = Date()
+            let out = process(raw, ctx: ctx, app: option("--app", in: args), before: nil)
+            let t3 = Date()
+            print("── Passe \(i)")
+            print("Brut   : \(raw)")
+            print("Final  :\n\(show(out))")
+            print(String(format: "Latence : transcription %.0f ms, post-traitement %.1f ms",
+                         t2.timeIntervalSince(t1) * 1000, t3.timeIntervalSince(t2) * 1000))
+        }
+    } catch {
+        print("✗ \(error.localizedDescription)")
+        exit(1)
+    }
+
+case "llm":
+    guard args.count >= 2 else { usage() }
+    let ctx = loadContext()
+    do {
+        let r = try TextRefiner(urlString: ctx.settings.llm.url, model: ctx.settings.llm.modele,
+                                timeout: ctx.settings.llm.timeoutS)
+        let o = try await r.refine(args[1], style: option("--style", in: args) ?? ctx.settings.llm.style,
+                                   guarded: ctx.settings.llm.gardeFous)
+        print(o.accepted ? "✓ accepté" : "✗ rejeté (\(o.reason ?? "?"))")
+        print(String(format: "%.2f s", o.seconds))
+        print(o.text)
+    } catch {
+        print("✗ \(error.localizedDescription)")
+        exit(1)
+    }
+#endif
+
+default:
+    usage()
+}

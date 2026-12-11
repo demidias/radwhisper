@@ -1,0 +1,336 @@
+import AppKit
+import RadWhisperCore
+import RadWhisperEngine
+
+/// Chef d'orchestre : écoute → transcription → post-traitement → insertion.
+@MainActor
+final class DictationController {
+    enum State: Equatable { case loading, ready, recording, processing, failed(String) }
+
+    private(set) var state: State = .loading { didSet { onStateChange?() } }
+    var onStateChange: (() -> Void)?
+
+    private(set) var config: LoadedConfig
+    private(set) var history: DictationHistory
+    /// Niveau 2 forcé depuis le menu (nil = selon config / profil)
+    var llmOverride: Bool?
+
+    let hud = HUDController()
+    private let recorder = AudioRecorder()
+    private let transcriber = Transcriber()
+    private let injector = TextInjector()
+    private let hotkeys = HotkeyManager()
+    private let hid = HIDManager()
+
+    private var targetApp: NSRunningApplication?
+    private var recordStart = Date()
+    private var lastInjection: (pid: pid_t, text: String, date: Date)?
+    private var learningHID = false
+
+    init() {
+        config = ConfigStore.load()
+        history = DictationHistory(capacity: config.settings.general.tailleHistorique)
+    }
+
+    var settings: AppSettings { config.settings }
+    var llmActive: Bool { llmOverride ?? settings.llm.actif }
+
+    // MARK: - Démarrage
+
+    func start() {
+        if !Permissions.accessibility { Permissions.requestAccessibility() }
+        Permissions.requestMicrophone { ok in
+            if !ok { self.hud.show(.warning, "Accès au micro refusé — Réglages Système ▸ Confidentialité ▸ Micro", autoHide: 6) }
+        }
+
+        hotkeys.onAction = { [weak self] in self?.handle($0) }
+        hotkeys.isRecording = { [weak self] in self?.state == .recording }
+        applyRuntimeSettings()
+
+        for w in config.warnings { hud.show(.warning, w, autoHide: 8) }
+        loadModel()
+    }
+
+    /// Raccourcis, micro et HID (appelé au démarrage et au rechargement).
+    private func applyRuntimeSettings() {
+        let invalid = hotkeys.configure(settings.raccourcis)
+        if !invalid.isEmpty { hud.show(.warning, "Raccourci(s) invalide(s) : \(invalid.joined(separator: ", "))", autoHide: 6) }
+        if !hotkeys.start() {
+            hud.show(.warning, "Autorisez RadWhisper dans Réglages ▸ Confidentialité ▸ Accessibilité, puis relancez.", autoHide: 10)
+        }
+        recorder.configure(deviceSubstring: settings.audio.peripherique,
+                           alwaysOn: settings.audio.toujoursOuvert, prerollMs: settings.audio.prerollMs)
+        startHID()
+    }
+
+    private func startHID() {
+        hid.stop()
+        guard settings.hid.actif || learningHID else { return }
+        hid.onButton = { [weak self] action, pressed in self?.handleHID(action, pressed) }
+        let h = settings.hid
+        if !hid.start(vendorID: h.vendorId, productID: h.productId, exclusive: h.exclusif, buttons: h.boutons) {
+            Permissions.requestInputMonitoring()
+        }
+    }
+
+    private func loadModel() {
+        state = .loading
+        hud.show(.loading, "Chargement du modèle de reconnaissance…")
+        let s = settings.stt
+        Task {
+            do {
+                let t0 = Date()
+                try await transcriber.load(model: s.modele, offline: s.horsLigne)
+                state = .ready
+                hud.show(.done, String(format: "RadWhisper prêt (%.1f s)", Date().timeIntervalSince(t0)), autoHide: 2)
+            } catch {
+                state = .failed(error.localizedDescription)
+                hud.show(.warning, error.localizedDescription, autoHide: 10)
+            }
+        }
+    }
+
+    func reloadConfig() {
+        let oldModel = settings.stt.modele
+        config = ConfigStore.load()
+        history.capacity = settings.general.tailleHistorique
+        applyRuntimeSettings()
+        if settings.stt.modele != oldModel { loadModel() } else {
+            hud.show(.info, config.warnings.first ?? "Configuration rechargée", autoHide: 2)
+        }
+    }
+
+    // MARK: - Actions
+
+    private func handle(_ a: HotkeyManager.Action) {
+        let toggle = settings.raccourcis.mode == "bascule"
+        switch a {
+        case .dictateDown:
+            if toggle { state == .recording ? stopRecording() : startRecording() } else { startRecording() }
+        case .dictateUp:
+            if !toggle { stopRecording() }
+        case .dictateAbort, .cancel:
+            cancelRecording()
+        case .nextField:
+            if !AccessibilityBridge.selectField(forward: true) { hud.show(.info, "Aucun champ [...] accessible ici", autoHide: 1.5) }
+        case .previousField:
+            if !AccessibilityBridge.selectField(forward: false) { hud.show(.info, "Aucun champ [...] accessible ici", autoHide: 1.5) }
+        case .repaste:
+            repasteLast()
+        }
+    }
+
+    private func handleHID(_ action: HIDManager.Action, _ pressed: Bool) {
+        switch action {
+        case .dicter: pressed ? startRecording() : stopRecording()
+        case .bascule: if pressed { state == .recording ? stopRecording() : startRecording() }
+        case .champSuivant: if pressed { handle(.nextField) }
+        case .champPrecedent: if pressed { handle(.previousField) }
+        case .annuler: if pressed { cancelRecording() }
+        case .recoller: if pressed { repasteLast() }
+        }
+    }
+
+    func toggleRecordingFromMenu() {
+        state == .recording ? stopRecording() : startRecording()
+    }
+
+    private func startRecording() {
+        switch state {
+        case .loading:
+            hud.show(.loading, "Modèle en cours de chargement…", autoHide: 1.5)
+            return
+        case .failed(let m):
+            hud.show(.warning, m, autoHide: 4)
+            return
+        case .ready: break
+        case .recording, .processing: return
+        }
+        targetApp = NSWorkspace.shared.frontmostApplication
+        do {
+            try recorder.begin()
+        } catch {
+            hud.show(.warning, error.localizedDescription, autoHide: 4)
+            return
+        }
+        recordStart = Date()
+        state = .recording
+        if settings.general.sons { NSSound(named: "Tink")?.play() }
+        hud.show(.listening, "")
+        hud.startLevel { [recorder] in recorder.level }
+    }
+
+    private func cancelRecording() {
+        guard state == .recording else { return }
+        recorder.cancel()
+        state = .ready
+        hud.hide()
+    }
+
+    private func stopRecording() {
+        guard state == .recording else { return }
+        let audio = recorder.end()
+        hud.stopLevel()
+        if settings.general.sons { NSSound(named: "Pop")?.play() }
+
+        let duration = Double(audio.count) / 16_000
+        guard duration >= settings.stt.dureeMin else {
+            state = .ready
+            hud.hide()
+            return
+        }
+        guard Self.rms(audio) >= Float(settings.stt.seuilSilence) else {
+            state = .ready
+            hud.show(.info, "Rien entendu", autoHide: 1.2)
+            return
+        }
+        state = .processing
+        hud.show(.transcribing, "Transcription…")
+        let target = targetApp
+        let releasedAt = Date()
+        Task { await process(audio, target: target, releasedAt: releasedAt) }
+    }
+
+    static func rms(_ a: [Float]) -> Float {
+        guard !a.isEmpty else { return 0 }
+        var s: Float = 0
+        for x in a { s += x * x }
+        return sqrt(s / Float(a.count))
+    }
+
+    // MARK: - Traitement
+
+    private func process(_ audio: [Float], target: NSRunningApplication?, releasedAt: Date) async {
+        defer { state = .ready }
+        let s = settings
+        let raw: String
+        do {
+            let prompt = s.stt.vocabulaireCommePrompt ? config.lexicon.whisperPrompt() : nil
+            raw = try await transcriber.transcribe(audio, language: s.stt.langue, prompt: prompt)
+        } catch {
+            hud.show(.warning, error.localizedDescription, autoHide: 4)
+            return
+        }
+        if s.general.journaliserTexte { Log.app.info("Brut : \(raw, privacy: .private)") }
+
+        // 1. Modèle (macro) ?
+        if let match = config.macros.match(raw) {
+            switch match {
+            case .macro(let m):
+                insert(m.body, target: target, releasedAt: releasedAt, isMacro: true)
+            case .notFound(let q):
+                hud.show(.warning, "Modèle introuvable : « \(q) »", autoHide: 3)
+            }
+            return
+        }
+
+        // 2. Niveau 1
+        var eff = s.effective(for: target?.bundleIdentifier)
+        if let o = llmOverride { eff.llmEnabled = o }
+        let pipeline = TextPipeline(lexicon: config.lexicon)
+        var text = pipeline.process(raw, settings: eff)
+        guard !text.isEmpty else {
+            hud.show(.info, "Rien entendu", autoHide: 1.2)
+            return
+        }
+
+        // 3. Niveau 2 (optionnel)
+        if eff.llmEnabled {
+            hud.show(.refining, "Mise en forme…")
+            do {
+                let r = try TextRefiner(urlString: s.llm.url, model: s.llm.modele, timeout: s.llm.timeoutS)
+                let out = try await r.refine(text, style: eff.style, guarded: s.llm.gardeFous)
+                if out.accepted {
+                    text = pipeline.finalize(out.text, settings: eff)
+                } else {
+                    hud.show(.warning, "LLM ignoré : \(out.reason ?? "?")", autoHide: 2)
+                }
+            } catch {
+                hud.show(.warning, "LLM indisponible : \(error.localizedDescription)", autoHide: 3)
+            }
+        }
+
+        // 4. Contexte du curseur, puis insertion
+        let before = cursorContext(target: target)
+        text = pipeline.adaptToCursor(text, before: before, settings: eff)
+        insert(text, target: target, releasedAt: releasedAt, isMacro: false)
+    }
+
+    /// Texte avant le curseur : via l'accessibilité, sinon d'après la dernière
+    /// insertion dans la même application (moins de 2 minutes).
+    private func cursorContext(target: NSRunningApplication?) -> String? {
+        if settings.injection.contexteCurseur, let b = AccessibilityBridge.textBeforeCursor() { return b }
+        if let last = lastInjection, last.pid == target?.processIdentifier, Date().timeIntervalSince(last.date) < 120 {
+            return last.text
+        }
+        return nil
+    }
+
+    private func insert(_ text: String, target: NSRunningApplication?, releasedAt: Date, isMacro: Bool) {
+        let front = NSWorkspace.shared.frontmostApplication
+        let appName = target?.localizedName
+        if settings.injection.bloquerSiAppChangee, let t = target, front?.processIdentifier != t.processIdentifier {
+            history.add(.init(text: text, appName: appName, inserted: false))
+            hud.show(.warning, "Application changée : texte gardé dans l'historique (menu)", autoHide: 3)
+            return
+        }
+
+        let startLocation = isMacro ? AccessibilityBridge.cursorLocation() : nil
+        injector.paste(text, restoreAfterMs: settings.injection.delaiRestaurationMs)
+        history.add(.init(text: text, appName: appName, inserted: true))
+        lastInjection = (front?.processIdentifier ?? 0, text, Date())
+
+        let ms = Date().timeIntervalSince(releasedAt) * 1000
+        hud.show(.done, String(format: "%.0f ms", ms), autoHide: 0.9)
+
+        if isMacro && settings.injection.selectionnerPremierChamp {
+            let length = (text as NSString).length
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(150)) {
+                let limit = startLocation.map { NSRange(location: $0, length: length) }
+                AccessibilityBridge.selectField(forward: true, limitTo: limit)
+            }
+        }
+    }
+
+    func repasteLast() {
+        guard let last = history.last else {
+            hud.show(.info, "Historique vide", autoHide: 1.2)
+            return
+        }
+        injector.paste(last.text, restoreAfterMs: settings.injection.delaiRestaurationMs)
+    }
+
+    func copyToClipboard(_ text: String) {
+        injector.copy(text)
+        hud.show(.done, "Copié dans le presse-papiers", autoHide: 1.2)
+    }
+
+    func insertMacro(_ m: MacroLibrary.Macro) {
+        // Depuis le menu : l'app cible est celle qui était active avant l'ouverture du menu
+        insert(m.body, target: nil, releasedAt: Date(), isMacro: true)
+    }
+
+    func clearHistory() { history.clear() }
+
+    // MARK: - Apprentissage HID
+
+    func startHIDLearning() {
+        learningHID = true
+        hid.onLearn = { [weak self] key, value in
+            self?.hud.show(.info, "Bouton \(key) = \(value)", autoHide: 4)
+        }
+        let h = settings.hid
+        if !hid.start(vendorID: h.vendorId, productID: h.productId, exclusive: false, buttons: [:]) {
+            Permissions.requestInputMonitoring()
+        }
+        hud.show(.info, "Appuyez sur les boutons du micro (vendor_id \(h.vendorId))…", autoHide: 6)
+    }
+
+    func stopHIDLearning() {
+        learningHID = false
+        hid.onLearn = nil
+        startHID()
+    }
+
+    var isLearningHID: Bool { learningHID }
+}

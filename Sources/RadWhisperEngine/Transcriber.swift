@@ -1,0 +1,111 @@
+import Foundation
+import WhisperKit
+
+public enum TranscriberError: LocalizedError {
+    case notLoaded
+    case modelMissing(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .notLoaded: return "Le modèle Whisper n'est pas encore chargé."
+        case .modelMissing(let m):
+            return "Modèle « \(m) » absent et mode hors ligne actif. Lancez une fois RadWhisper avec \"hors_ligne\": false, ou `radwhisper-cli telecharger`."
+        }
+    }
+}
+
+/// Reconnaissance vocale locale (WhisperKit / CoreML : GPU + Neural Engine).
+///
+/// Le modèle est chargé une seule fois et « chauffé » (une transcription à
+/// vide) pour que la première dictée soit aussi rapide que les suivantes.
+/// Après le premier téléchargement, son dossier est mémorisé : les lancements
+/// suivants n'accèdent plus du tout au réseau.
+public actor Transcriber {
+    private var pipe: WhisperKit?
+    private var loadedModel: String?
+
+    public init() {}
+
+    public var isReady: Bool { pipe != nil }
+
+    public static var modelsDirectory: URL {
+        AppPaths.supportDirectory.appendingPathComponent("models", isDirectory: true)
+    }
+
+    private static func markerURL(_ model: String) -> URL {
+        modelsDirectory.appendingPathComponent("\(model).chemin")
+    }
+
+    /// Dossier local du modèle s'il a déjà été téléchargé.
+    public static func localFolder(for model: String) -> String? {
+        guard let p = try? String(contentsOf: markerURL(model), encoding: .utf8) else { return nil }
+        let path = p.trimmingCharacters(in: .whitespacesAndNewlines)
+        return FileManager.default.fileExists(atPath: path) ? path : nil
+    }
+
+    public func load(model: String, offline: Bool) async throws {
+        if loadedModel == model, pipe != nil { return }
+        pipe = nil
+        let base = Self.modelsDirectory
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+
+        let folder = Self.localFolder(for: model)
+        if folder == nil && offline { throw TranscriberError.modelMissing(model) }
+
+        let config = WhisperKitConfig(
+            model: model,
+            downloadBase: base,
+            modelFolder: folder,
+            tokenizerFolder: base,
+            verbose: false,
+            logLevel: .error,
+            prewarm: true,
+            load: true,
+            download: folder == nil
+        )
+        let p = try await WhisperKit(config)
+        if let f = p.modelFolder {
+            try? f.path.write(to: Self.markerURL(model), atomically: true, encoding: .utf8)
+        }
+        // Chauffe : compile les graphes CoreML et alloue les buffers
+        _ = try? await p.transcribe(
+            audioArray: [Float](repeating: 0, count: 16_000),
+            decodeOptions: Self.options(language: "fr", prompt: nil, pipe: p))
+        pipe = p
+        loadedModel = model
+    }
+
+    static func options(language: String, prompt: String?, pipe: WhisperKit) -> DecodingOptions {
+        var o = DecodingOptions(
+            verbose: false,
+            task: .transcribe,
+            language: language,
+            temperature: 0,
+            temperatureFallbackCount: 2,
+            usePrefillPrompt: true,
+            detectLanguage: false,
+            skipSpecialTokens: true,
+            withoutTimestamps: true,
+            chunkingStrategy: .vad
+        )
+        if let prompt, !prompt.isEmpty, let tok = pipe.tokenizer {
+            o.promptTokens = tok.encode(text: " " + prompt)
+                .filter { $0 < tok.specialTokens.specialTokenBegin }
+        }
+        return o
+    }
+
+    /// - Parameter samples: audio mono 16 kHz, Float32.
+    public func transcribe(_ samples: [Float], language: String, prompt: String?) async throws -> String {
+        guard let p = pipe else { throw TranscriberError.notLoaded }
+        let results = try await p.transcribe(
+            audioArray: samples,
+            decodeOptions: Self.options(language: language, prompt: prompt, pipe: p))
+        return results.map(\.text).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Charge un fichier audio (wav, m4a, aiff…) en mono 16 kHz.
+    public static func loadAudioFile(_ path: String) throws -> [Float] {
+        try AudioProcessor.loadAudioAsFloatArray(fromPath: path)
+    }
+}

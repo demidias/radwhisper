@@ -1,0 +1,48 @@
+name: CI macOS
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    env:
+      # Dossier persistant sur le runner (hôte) : le modèle n'est téléchargé qu'une fois
+      RADWHISPER_DIR: /Users/runner/radwhisper-ci
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Environnement
+        run: |
+          sw_vers
+          swift --version
+
+      - name: Tests du cœur (post-traitement, modèles, garde-fous)
+        run: swift test
+
+      - name: Construction de RadWhisper.app
+        run: ./scripts/build-app.sh
+
+      - name: Test de bout en bout (voix de synthèse → WhisperKit → post-traitement)
+        run: |
+          mkdir -p "$RADWHISPER_DIR"
+          VOICE=$(say -v '?' | awk '/fr_FR/ {print $1; exit}')
+          if [ -z "$VOICE" ]; then echo "Aucune voix française installée : test ignoré"; exit 0; fi
+          echo "Voix : $VOICE"
+          say -v "$VOICE" -o /tmp/rw-dictee.aiff \
+            "Indication deux points contrôle d'un nodule hépatique. À la ligne. Le foie est de taille normale virgule sans lésion focale point. Nodule du rein droit de 12 millimètres point."
+          say -v "$VOICE" -o /tmp/rw-modele.aiff "Insérer modèle écho abdominale normale."
+          ./dist/radwhisper-cli telecharger
+          ./dist/radwhisper-cli fichier /tmp/rw-dictee.aiff --repeter 3
+          ./dist/radwhisper-cli fichier /tmp/rw-modele.aiff | head -8
+
+      - name: Archive
+        run: |
+          cd dist && ditto -c -k --keepParent RadWhisper.app RadWhisper.zip && zip -q RadWhisper.zip radwhisper-cli
+
+      - uses: actions/upload-artifact@v3
+        with:
+          name: RadWhisper-${{ github.sha }}
+          path: dist/RadWhisper.zip
+          retention-days: 14

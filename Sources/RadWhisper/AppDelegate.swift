@@ -1,0 +1,172 @@
+import AppKit
+import RadWhisperCore
+import RadWhisperEngine
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    private var statusItem: NSStatusItem!
+    private let controller = DictationController()
+    private let menu = NSMenu()
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        menu.delegate = self
+        statusItem.menu = menu
+        controller.onStateChange = { [weak self] in self?.updateIcon() }
+        updateIcon()
+        controller.start()
+    }
+
+    private func updateIcon() {
+        let name: String
+        switch controller.state {
+        case .loading: name = "hourglass"
+        case .ready: name = "waveform"
+        case .recording: name = "mic.fill"
+        case .processing: name = "ellipsis.circle"
+        case .failed: name = "exclamationmark.triangle"
+        }
+        let img = NSImage(systemSymbolName: name, accessibilityDescription: "RadWhisper")
+        img?.isTemplate = true
+        statusItem.button?.image = img
+    }
+
+    // Menu reconstruit à chaque ouverture (historique, état, permissions)
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let s = controller.settings
+
+        let stateText: String
+        switch controller.state {
+        case .loading: stateText = "Chargement du modèle…"
+        case .ready: stateText = "Prêt — maintenir « \(s.raccourcis.dicter) » pour dicter"
+        case .recording: stateText = "Écoute…"
+        case .processing: stateText = "Transcription…"
+        case .failed(let m): stateText = "Erreur : \(m)"
+        }
+        menu.addItem(disabled(stateText))
+        menu.addItem(.separator())
+
+        menu.addItem(item(controller.state == .recording ? "Arrêter la dictée" : "Démarrer une dictée",
+                          #selector(toggleRecording)))
+        let llm = item("Mise en forme par LLM local (niveau 2)", #selector(toggleLLM))
+        llm.state = controller.llmActive ? .on : .off
+        menu.addItem(llm)
+        let toggle = item("Mode bascule (au lieu de maintenir)", #selector(showModeHelp))
+        toggle.state = s.raccourcis.mode == "bascule" ? .on : .off
+        menu.addItem(toggle)
+        menu.addItem(.separator())
+
+        // Historique
+        let histItem = NSMenuItem(title: "Historique (\(controller.history.entries.count))", action: nil, keyEquivalent: "")
+        let hist = NSMenu()
+        if controller.history.entries.isEmpty {
+            hist.addItem(disabled("Aucune dictée"))
+        } else {
+            let f = DateFormatter()
+            f.timeStyle = .short
+            for e in controller.history.entries {
+                let preview = e.text.replacingOccurrences(of: "\n", with: " ⏎ ").prefix(70)
+                let it = item("\(f.string(from: e.date))  \(e.inserted ? "" : "⚠︎ ")\(preview)", #selector(copyHistory(_:)))
+                it.representedObject = e.text
+                it.toolTip = "Cliquer pour copier dans le presse-papiers"
+                hist.addItem(it)
+            }
+            hist.addItem(.separator())
+            hist.addItem(item("Effacer l'historique", #selector(clearHistory)))
+        }
+        histItem.submenu = hist
+        menu.addItem(histItem)
+        menu.addItem(item("Re-coller la dernière dictée (\(s.raccourcis.recoller))", #selector(repaste)))
+
+        // Modèles
+        let macrosItem = NSMenuItem(title: "Modèles (\(controller.config.macros.macros.count))", action: nil, keyEquivalent: "")
+        let macros = NSMenu()
+        for m in controller.config.macros.macros {
+            let it = item(m.name, #selector(insertMacro(_:)))
+            it.representedObject = m.name
+            macros.addItem(it)
+        }
+        if macros.items.isEmpty { macros.addItem(disabled("Aucun modèle")) }
+        macrosItem.submenu = macros
+        menu.addItem(macrosItem)
+        menu.addItem(.separator())
+
+        menu.addItem(item("Ouvrir le dossier de configuration", #selector(openConfig)))
+        menu.addItem(item("Recharger la configuration", #selector(reload)))
+
+        let hidItem = item(controller.isLearningHID ? "Terminer l'identification des boutons"
+                                                    : "Identifier les boutons du micro USB…", #selector(toggleHIDLearning))
+        menu.addItem(hidItem)
+        menu.addItem(item("Périphériques USB/HID connectés…", #selector(listHID)))
+
+        let perms = NSMenuItem(title: "Autorisations", action: nil, keyEquivalent: "")
+        let pm = NSMenu()
+        for line in Permissions.summary.split(separator: "\n") { pm.addItem(disabled(String(line))) }
+        pm.addItem(.separator())
+        pm.addItem(item("Ouvrir Accessibilité…", #selector(openAccessibility)))
+        pm.addItem(item("Ouvrir Micro…", #selector(openMicrophone)))
+        pm.addItem(item("Ouvrir Surveillance de l'entrée…", #selector(openInputMonitoring)))
+        perms.submenu = pm
+        menu.addItem(perms)
+        menu.addItem(.separator())
+        menu.addItem(item("Quitter RadWhisper", #selector(quit), key: "q"))
+    }
+
+    private func item(_ title: String, _ action: Selector, key: String = "") -> NSMenuItem {
+        let it = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        it.target = self
+        return it
+    }
+
+    private func disabled(_ title: String) -> NSMenuItem {
+        let it = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        it.isEnabled = false
+        return it
+    }
+
+    // MARK: - Actions du menu
+
+    @objc private func toggleRecording() { controller.toggleRecordingFromMenu() }
+    @objc private func toggleLLM() { controller.llmOverride = !controller.llmActive }
+    @objc private func repaste() { controller.repasteLast() }
+    @objc private func clearHistory() { controller.clearHistory() }
+    @objc private func reload() { controller.reloadConfig() }
+    @objc private func quit() { NSApp.terminate(nil) }
+
+    @objc private func showModeHelp() {
+        controller.hud.show(.info, "Modifiez \"mode\" dans config.json (\"maintenir\" ou \"bascule\") puis rechargez", autoHide: 4)
+    }
+
+    @objc private func copyHistory(_ sender: NSMenuItem) {
+        if let t = sender.representedObject as? String { controller.copyToClipboard(t) }
+    }
+
+    @objc private func insertMacro(_ sender: NSMenuItem) {
+        guard let name = sender.representedObject as? String,
+              let m = controller.config.macros.macros.first(where: { $0.name == name }) else { return }
+        // Laisse le menu se fermer et l'app précédente reprendre le focus
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(200)) { self.controller.insertMacro(m) }
+    }
+
+    @objc private func openConfig() {
+        ConfigStore.installDefaultsIfNeeded()
+        NSWorkspace.shared.open(ConfigStore.directory)
+    }
+
+    @objc private func toggleHIDLearning() {
+        controller.isLearningHID ? controller.stopHIDLearning() : controller.startHIDLearning()
+    }
+
+    @objc private func listHID() {
+        let alert = NSAlert()
+        alert.messageText = "Périphériques HID connectés"
+        alert.informativeText = HIDManager.connectedDevices().joined(separator: "\n")
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+    }
+
+    @objc private func openAccessibility() { Permissions.openSettings("Privacy_Accessibility") }
+    @objc private func openMicrophone() { Permissions.openSettings("Privacy_Microphone") }
+    @objc private func openInputMonitoring() { Permissions.openSettings("Privacy_ListenEvent") }
+}
