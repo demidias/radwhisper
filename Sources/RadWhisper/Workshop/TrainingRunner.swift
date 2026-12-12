@@ -72,12 +72,13 @@ final class TrainingRunner: ObservableObject {
         }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/bash")
-        p.arguments = [dir.appendingPathComponent("run.sh").path,
-                       "--min-echantillons", "\(Self.minimumSamples)"]
-            + (cleanedAudio.map { ["--audio-nettoye", $0.path] } ?? [])
-            + (prompt.map { ["--amorce", $0.path] } ?? [])
-            + (synthetic ? [] : ["--sans-synthese"])
-            + (resumeConversion ? ["--conversion-seule"] : [])
+        var args: [String] = [dir.appendingPathComponent("run.sh").path,
+                               "--min-echantillons", "\(Self.minimumSamples)"]
+        if let c = cleanedAudio { args += ["--audio-nettoye", c.path] }
+        if let a = prompt { args += ["--amorce", a.path] }
+        if !synthetic { args.append("--sans-synthese") }
+        if resumeConversion { args.append("--conversion-seule") }
+        p.arguments = args
         var env = ProcessInfo.processInfo.environment
         env["RADWHISPER_DIR"] = AppPaths.supportDirectory.path
         env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin"
