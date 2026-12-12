@@ -181,12 +181,32 @@ struct ReadingTab: View {
                     ForEach(model.corpus) { Text($0.titre).tag(UUID?.some($0.id)) }
                 }
                 .frame(maxWidth: 420)
+                Toggle("Lecture ciblée", isOn: $model.targetedReading)
+                    .toggleStyle(.switch)
+                    .disabled(model.weakWords?.mots.isEmpty ?? true)
+                    .help("Seulement les passages contenant les mots ratés lors de la dernière mesure du banc d'essai")
                 Spacer()
                 Text("\(model.pendingPassages.count) passage(s) restant(s)").foregroundStyle(.secondary)
+            }
+            if model.targetedReading, let w = model.weakWords {
+                Text("Lecture ciblée : passages contenant les \(w.mots.count) mots ratés par « \(w.modele) » lors de la mesure du \(w.date.formatted(date: .abbreviated, time: .shortened)).")
+                    .font(.caption).foregroundStyle(.secondary)
+                let missing = model.weakWordsWithoutPassage
+                if !missing.isEmpty {
+                    Text("Sans passage à lire : \(missing.prefix(12).joined(separator: ", "))\(missing.count > 12 ? "…" : "") — ajoutez des comptes rendus qui les contiennent.")
+                        .font(.caption).foregroundStyle(.orange).lineLimit(2)
+                }
+            } else if model.weakWords == nil {
+                Text("Lecture ciblée : mesurez d'abord le modèle sur le banc d'essai (onglet Données) pour repérer les mots qu'il rate.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
 
             if let p = model.currentPassage {
                 Text("\(p.reportTitle) — passage \(p.index + 1)/\(p.count)").font(.caption).foregroundStyle(.secondary)
+                if !p.targets.isEmpty {
+                    Text("Mots ciblés : " + p.targets.joined(separator: ", "))
+                        .font(.callout.bold()).foregroundStyle(.orange)
+                }
                 ScrollView {
                     Text(p.text)
                         .font(.system(size: 22, weight: .regular))
@@ -225,6 +245,8 @@ struct ReadingTab: View {
             } else {
                 Text(model.corpus.isEmpty
                      ? "Ajoutez des comptes rendus dans l'onglet « Comptes rendus »."
+                     : model.targetedReading
+                     ? "Plus aucun passage restant ne contient les mots ratés. Ajoutez des comptes rendus qui les contiennent (ou générez-en avec l'IA), entraînez puis mesurez à nouveau."
                      : "Tous les passages ont été lus. Ajoutez d'autres comptes rendus ou passez à la dictée.")
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -393,6 +415,18 @@ struct BenchBox: View {
                         }
                         .font(.caption)
                     }
+                    if let w = model.weakWords, !w.mots.isEmpty {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text("Mots ratés : " + w.ranked.prefix(10).map { (m: (String, Int)) -> String in m.1 > 1 ? "\(m.0) (×\(m.1))" : m.0 }.joined(separator: ", "))
+                                .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                            Spacer()
+                            Button("Lecture ciblée…") {
+                                model.targetedReading = true
+                                model.tab = .reading
+                            }
+                            .font(.caption)
+                        }
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -553,7 +587,7 @@ struct TrainingTab: View {
 
                 if model.preparingAudio {
                     ProgressView(value: model.preparingProgress) {
-                        Text("Préparation du son comme en dictée…")
+                        Text(model.message ?? "Préparation du son comme en dictée…")
                     }
                     .frame(maxWidth: 420)
                 } else if runner.isRunning {
@@ -659,7 +693,11 @@ struct TrainingTab: View {
                                 .foregroundStyle(.secondary)
                         }
                         Text(([r.bancEssai == true ? "Mesuré sur le banc d'essai" : "Mesuré sur un tirage de contrôle (créez un banc d'essai pour une mesure stable)",
-                              (r.audioNettoye ?? 0) > 0 ? "son nettoyé comme en dictée" : nil] as [String?])
+                              (r.audioNettoye ?? 0) > 0 ? "son nettoyé comme en dictée" : nil,
+                              r.amorce == true ? "avec l'amorce de dictée" : nil,
+                              r.passeRetenue.map { "passe \($0) retenue sur \(r.validation?.count ?? $0)" },
+                              (r.echantillonsSynthese ?? 0) > 0 ? "\(r.echantillonsSynthese!) exemples de synthèse" : nil,
+                              r.augmentation == true ? "variations du son" : nil] as [String?])
                                 .compactMap { $0 }.joined(separator: " · "))
                             .font(.caption).foregroundStyle(.secondary)
                         if let g = r.erreursGraves, !g.isEmpty {

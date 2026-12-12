@@ -29,6 +29,15 @@ final class WorkshopModel: ObservableObject {
 
     // Lecture guidée
     @Published var readingReportID: UUID?  // nil = tous les comptes rendus
+    /// Lecture ciblée : passages contenant les mots ratés sur le banc d'essai
+    @Published var targetedReading = false {
+        didSet { readingIndex = 0 }
+    }
+    @Published private(set) var weakWords: TargetedReading.WeakWords?
+    /// Exemples de synthèse (voix du Mac) ajoutés à l'entraînement
+    @Published var useSynthetic: Bool {
+        didSet { UserDefaults.standard.set(useSynthetic, forKey: "atelier.synthese") }
+    }
     @Published var readingIndex = 0
     @Published var heardText = ""
     @Published var heardWER: Double?
@@ -46,6 +55,7 @@ final class WorkshopModel: ObservableObject {
         self.controller = controller
         store = TrainingStore(root: ConfigStore.trainingDirectory)
         dictatePunctuation = UserDefaults.standard.object(forKey: "atelier.dictePonctuation") as? Bool ?? true
+        useSynthetic = UserDefaults.standard.object(forKey: "atelier.synthese") as? Bool ?? true
         reload()
     }
 
@@ -53,6 +63,7 @@ final class WorkshopModel: ObservableObject {
         corpus = store.loadCorpus().sorted { $0.dateAjout > $1.dateAjout }
         samples = store.samples()
         benchResults = store.loadBenchResults()
+        weakWords = store.loadWeakWords()
         if selectedReportID == nil { selectedReportID = corpus.first?.id }
     }
 
@@ -122,9 +133,13 @@ final class WorkshopModel: ObservableObject {
         let index: Int
         let count: Int
         let text: String
+        /// Lecture ciblée : mots difficiles présents dans le passage
+        var targets: [String] = []
     }
 
     /// Passages non encore lus du (ou des) compte(s) rendu(s) choisi(s).
+    /// En lecture ciblée : seulement ceux qui contiennent des mots ratés sur
+    /// le banc d'essai, les plus utiles d'abord.
     var pendingPassages: [Passage] {
         let done = Set(samples.compactMap { s in s.rapportId.map { "\($0.uuidString)#\(s.segment ?? -1)" } })
         let reports = readingReportID.map { id in corpus.filter { $0.id == id } } ?? corpus
@@ -135,7 +150,20 @@ final class WorkshopModel: ObservableObject {
                 out.append(Passage(reportID: r.id, reportTitle: r.titre, index: i, count: segs.count, text: s))
             }
         }
-        return out
+        guard targetedReading else { return out }
+        let ranked = TargetedReading.rank(out.map(\.text), weak: weakWords?.mots ?? [:])
+        return ranked.map { c in
+            var p = out[c.index]
+            p.targets = c.words
+            return p
+        }
+    }
+
+    /// Mots difficiles qu'aucun passage restant ne contient (à ajouter au corpus).
+    var weakWordsWithoutPassage: [String] {
+        guard let w = weakWords else { return [] }
+        let covered = Set(pendingPassages.flatMap(\.targets))
+        return w.ranked.map { $0.0 }.filter { !covered.contains($0) }
     }
 
     var currentPassage: Passage? {
@@ -547,11 +575,63 @@ final class WorkshopModel: ObservableObject {
             """
         alert.addButton(withTitle: "Entraîner")
         alert.addButton(withTitle: "Annuler")
+        let synth = NSButton(checkboxWithTitle: "Ajouter des exemples de synthèse (vos comptes rendus lus par une voix du Mac : vocabulaire seulement)",
+                             target: nil, action: nil)
+        synth.state = useSynthetic ? .on : .off
+        synth.isEnabled = !corpus.isEmpty
+        alert.accessoryView = synth
         guard alert.runModal() == .alertFirstButtonReturn else { return }
+        useSynthetic = synth.state == .on
+        // Même amorce qu'en dictée (vocabulaire du lexique, réglage de vitesse compris)
+        let prompt = controller.whisperPrompt ?? ""
+        try? prompt.write(to: store.promptURL, atomically: true, encoding: .utf8)
         Task {
             let dir = await prepareCleanedAudio(samples)
-            training.start(cleanedAudio: dir)
+            if useSynthetic && !corpus.isEmpty { await prepareSynthetic() }
+            training.start(cleanedAudio: dir, prompt: store.promptURL, synthetic: useSynthetic)
         }
+    }
+
+    // MARK: - Exemples de synthèse (décodeur seulement)
+
+    /// Passages du corpus à faire lire par les voix du Mac : jamais ceux du
+    /// banc d'essai (la mesure resterait faussée), ceux qui contiennent des
+    /// mots difficiles d'abord, 400 au plus.
+    func syntheticPassages() -> [SyntheticVoice.Passage] {
+        let bench = benchSamples
+        let benchTexts = Set(bench.map { $0.texteEcrit.normalizedForMatching })
+        let benchKeys = Set(bench.compactMap { s in s.rapportId.map { "\($0.uuidString)#\(s.segment ?? -1)" } })
+        var all: [SyntheticVoice.Passage] = []
+        for r in corpus {
+            for (i, t) in ReadingSegmenter.segments(r.texte).enumerated()
+            where !benchKeys.contains("\(r.id.uuidString)#\(i)") && !benchTexts.contains(t.normalizedForMatching) {
+                all.append(.init(written: t, rapportId: r.id, segment: i))
+            }
+        }
+        let ranked = TargetedReading.rank(all.map(\.written), weak: weakWords?.mots ?? [:]).map(\.index)
+        let first = Set(ranked)
+        let order = ranked + all.indices.filter { !first.contains($0) }
+        return order.prefix(400).map { all[$0] }
+    }
+
+    func prepareSynthetic() async {
+        let passages = syntheticPassages()
+        let store = self.store
+        let punct = dictatePunctuation
+        preparingAudio = true
+        preparingProgress = 0
+        defer { preparingAudio = false; message = nil }
+        message = "Exemples de synthèse : recherche des voix françaises…"
+        let n = await Task.detached(priority: .userInitiated) { () -> Int in
+            let voices = SyntheticVoice.frenchVoices()
+            return SyntheticVoice.prepare(passages, store: store, dictatePunctuation: punct, voices: voices) { k, total in
+                Task { @MainActor [weak self] in
+                    self?.message = "Exemples de synthèse : \(k)/\(total) passages lus par les voix du Mac"
+                    self?.preparingProgress = total == 0 ? 1 : Double(k) / Double(total)
+                }
+            }
+        }.value
+        Log.app.info("Exemples de synthèse : \(n, privacy: .public)")
     }
 
     // MARK: - Audio nettoyé (même son qu'en dictée)
@@ -680,6 +760,7 @@ final class WorkshopModel: ObservableObject {
             let dir = await prepareCleanedAudio(bench)
             var errors = 0.0
             var graves = CriticalErrors.Report()
+            var missed: [String: Int] = [:]
             var n = 0
             for (i, sample) in bench.enumerated() {
                 if Task.isCancelled { benchStatus = "Mesure arrêtée"; return }
@@ -689,6 +770,9 @@ final class WorkshopModel: ObservableObject {
                 let text = (try? await controller.transcribeForComparison(audio)) ?? ""
                 errors += TextMetrics.wordErrorRate(reference: sample.texteEcrit, hypothesis: text)
                 graves.add(CriticalErrors.analyze(reference: sample.texteEcrit, hypothesis: text, lexicon: lexicon))
+                for w in TargetedReading.missedWords(reference: sample.texteEcrit, hypothesis: text, lexicon: lexicon) {
+                    missed[w, default: 0] += 1
+                }
                 n += 1
                 benchProgress = Double(i + 1) / Double(bench.count)
             }
@@ -697,6 +781,9 @@ final class WorkshopModel: ObservableObject {
                                 wer: errors / Double(n), graves: graves)
             try? store.appendBenchResult(r)
             benchResults = store.loadBenchResults()
+            let ww = TargetedReading.WeakWords(modele: modelName, mots: missed)
+            try? store.saveWeakWords(ww)
+            weakWords = ww
             benchStatus = "\(n) exemples mesurés"
         }
     }

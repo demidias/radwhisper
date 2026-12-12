@@ -30,8 +30,24 @@ public struct TrainingReport: Codable, Sendable, Equatable {
     public var gravesApres: Int?
     public var motsCritiques: Int?
     public var erreursGraves: [CriticalErrors.Erreur]?
+    /// Mesure de chaque passe sur la validation (meilleure passe gardée)
+    public struct Pass: Codable, Sendable, Equatable {
+        public var passe: Int
+        public var wer: Double
+        public var graves: Int
+    }
+    public var validation: [Pass]?
+    public var passeRetenue: Int?
+    public var echantillonsValidation: Int?
+    public var echantillonsSynthese: Int?
+    /// Entraîné et mesuré avec l'amorce de dictée (vocabulaire)
+    public var amorce: Bool?
+    public var augmentation: Bool?
 
     enum CodingKeys: String, CodingKey {
+        case validation, amorce, augmentation
+        case passeRetenue = "passe_retenue", echantillonsValidation = "echantillons_validation"
+        case echantillonsSynthese = "echantillons_synthese"
         case nom, base, date, passes, ameliore, installe, message, exemples
         case bancEssai = "banc_essai", audioNettoye = "audio_nettoye"
         case gravesAvant = "graves_avant", gravesApres = "graves_apres"

@@ -19,6 +19,7 @@ func usage() -> Never {
       radwhisper-cli texte "<phrase dictée>" [--app <bundle-id>] [--avant "<texte avant le curseur>"]
       radwhisper-cli fichier <audio> [--repeter N] [--app <bundle-id>] [--modele <nom>] [--bruit aucun|doux|fort|deepfilter] [--continu [--pause ms]] [--vocabulaire N]   (macOS)
       radwhisper-cli echantillon <audio> "<texte écrit>" [--sans-ponctuation]          (macOS)
+      radwhisper-cli synthese <fichier texte> [--sans-ponctuation]   exemples de synthèse, voix du Mac (macOS)
       radwhisper-cli modeles                                                          (macOS)
       radwhisper-cli ia corriger|ameliorer "<texte>"                                  (macOS, IA externe)
       radwhisper-cli ia generer <type> ["<thème>"] [nombre]                           (macOS, IA externe)
@@ -263,6 +264,18 @@ case "echantillon":
         print("✗ \(error.localizedDescription)")
         exit(1)
     }
+
+case "synthese":
+    // Passages d'un fichier texte lus par les voix françaises du Mac
+    // (comme l'atelier avant l'entraînement) : entrainement/synthese/
+    guard args.count >= 2, let text = try? String(contentsOfFile: args[1], encoding: .utf8) else { usage() }
+    let store = TrainingStore(root: ConfigStore.trainingDirectory)
+    let voices = SyntheticVoice.frenchVoices()
+    guard !voices.isEmpty else { print("✗ aucune voix française installée"); exit(1) }
+    let passages = ReadingSegmenter.segments(text).enumerated().map { SyntheticVoice.Passage(written: $0.element, segment: $0.offset) }
+    let n = SyntheticVoice.prepare(passages, store: store, dictatePunctuation: !args.contains("--sans-ponctuation"),
+                                   voices: voices)
+    print("✓ \(n) exemple(s) de synthèse (voix : \(voices.joined(separator: ", ")))")
 
 case "modeles":
     let ctx = loadContext()

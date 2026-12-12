@@ -4,6 +4,17 @@
 Étapes : préparation → modèle de base → évaluation initiale → entraînement
 (LoRA) → évaluation finale → fusion → conversion CoreML → installation.
 
+Pendant l'entraînement :
+- le modèle reçoit, une fois sur deux, la même amorce qu'en dictée
+  (vocabulaire du lexique, phrase précédente), et il est mesuré avec elle ;
+- chaque passe est mesurée sur des exemples de validation (hors banc
+  d'essai) et la meilleure est gardée (arrêt quand ça ne progresse plus) ;
+- l'audio varie à chaque passe (vitesse, volume, bruit, réverbération) ;
+- LoRA porte sur l'attention et les couches denses (fc1, fc2) ;
+- les exemples de synthèse (comptes rendus lus par une voix du Mac,
+  dossier entrainement/synthese/) n'entraînent que le décodeur : le
+  vocabulaire, pas la voix.
+
 Tout se passe sur le Mac (GPU Apple via PyTorch MPS). Les enregistrements
 ne sont jamais envoyés ailleurs ; seul le modèle public de départ est
 téléchargé depuis Hugging Face la première fois.
@@ -85,8 +96,97 @@ def load_samples(data_dir: Path) -> list[dict]:
         if not wav.exists() or not text or duration > 29.5:
             continue
         out.append({"id": str(meta.get("id") or meta_path.stem), "wav": wav, "text": text,
-                    "duree": duration, "source": meta.get("source", ""), "banc": bool(meta.get("banc"))})
+                    "duree": duration, "source": meta.get("source", ""), "banc": bool(meta.get("banc")),
+                    "ecrit": (meta.get("texteEcrit") or text).strip(),
+                    "rapport": meta.get("rapportId"), "segment": meta.get("segment"), "synthese": False})
     return out
+
+
+def load_synthetic(data_dir: Path) -> list[dict]:
+    """Exemples de synthèse (voix du Mac) : décodeur seulement, jamais mesurés."""
+    out = []
+    for meta_path in sorted((data_dir / "synthese").glob("*.json")):
+        try:
+            meta = json.loads(meta_path.read_text("utf-8"))
+        except (OSError, ValueError):
+            continue
+        wav = meta_path.with_suffix(".wav")
+        text = (meta.get("texteCible") or "").strip()
+        if not wav.exists() or not text:
+            continue
+        try:
+            with wave.open(str(wav), "rb") as w:
+                duration = w.getnframes() / float(w.getframerate() or 16000)
+        except (OSError, wave.Error, EOFError):
+            continue
+        if duration > 29.5 or duration < 0.3:
+            continue
+        out.append({"id": "synthese-" + meta_path.stem, "wav": wav, "text": text, "duree": duration,
+                    "source": "synthese", "banc": False, "ecrit": (meta.get("texteEcrit") or text).strip(),
+                    "rapport": meta.get("rapportId"), "segment": meta.get("segment"), "synthese": True})
+    return out
+
+
+def previous_texts(samples: list[dict]) -> dict[str, str]:
+    """Texte écrit du passage précédent du même compte rendu (lecture guidée)."""
+    by_key = {(s["rapport"], s["segment"]): s["ecrit"] for s in samples
+              if s.get("rapport") and isinstance(s.get("segment"), int)}
+    out = {}
+    for s in samples:
+        if s.get("rapport") and isinstance(s.get("segment"), int) and s["segment"] > 0:
+            prev = by_key.get((s["rapport"], s["segment"] - 1))
+            if prev:
+                out[s["id"]] = prev
+    return out
+
+
+def validation_split(train: list[dict], minimum: int = 40) -> tuple[list[dict], list[dict]]:
+    """Exemples de validation (choix de la meilleure passe), pris dans
+    l'entraînement : seulement s'il y en a assez pour s'en priver."""
+    if len(train) < max(3, minimum):
+        return train, []
+    ranked = sorted(train, key=lambda s: hashlib.sha1(("val" + s["id"]).encode()).hexdigest())
+    n = min(30, max(5, round(len(train) * 0.12)), len(train) // 3)
+    ids = {s["id"] for s in ranked[:n]}
+    return [s for s in train if s["id"] not in ids], [s for s in train if s["id"] in ids]
+
+
+# ───────────────────────── Variations du son ─────────────────────────
+
+def augment(x, rng):
+    """Vitesse ±10 %, volume ±6 dB, réverbération et bruit légers.
+    Reste sous 30 s (limite de Whisper)."""
+    import numpy as np
+    n = len(x)
+    if n < 1600:
+        return x
+    lo = max(0.9, n / (30 * 16000 - 160))
+    f = float(rng.uniform(lo, 1.1)) if lo < 1.1 else 1.0
+    if abs(f - 1) > 0.005:
+        m = int(n / f)
+        x = np.interp(np.arange(m) * f, np.arange(n), x).astype("float32")
+    if rng.random() < 0.3:  # petite pièce
+        rt = float(rng.uniform(0.15, 0.45))
+        k = int(rt * 16000)
+        ir = rng.standard_normal(k).astype("float32") * np.exp(-6.9 * np.arange(k) / k).astype("float32")
+        ir[0] = 1.0
+        ir /= np.sqrt((ir ** 2).sum())
+        size = 1 << int(np.ceil(np.log2(len(x) + k)))
+        wet = np.fft.irfft(np.fft.rfft(x, size) * np.fft.rfft(ir, size), size)[:len(x)].astype("float32")
+        mix = float(rng.uniform(0.15, 0.35))
+        x = (1 - mix) * x + mix * wet
+    rms = float(np.sqrt((x ** 2).mean()) + 1e-8)
+    if rng.random() < 0.5:  # bruit blanc ou rose, 20 à 40 dB sous la voix
+        snr = float(rng.uniform(20, 40))
+        noise = rng.standard_normal(len(x)).astype("float32")
+        if rng.random() < 0.5:
+            spec = np.fft.rfft(noise)
+            spec /= np.sqrt(np.arange(1, len(spec) + 1))
+            noise = np.fft.irfft(spec, len(x)).astype("float32")
+        noise *= rms / (float(np.sqrt((noise ** 2).mean())) + 1e-8) / (10 ** (snr / 20))
+        x = x + noise
+    x = x * float(10 ** (rng.uniform(-6, 6) / 20))
+    return np.clip(x, -1, 1).astype("float32")
 
 
 def use_cleaned_audio(samples: list[dict], cleaned_dir: Path | None) -> int:
@@ -259,6 +359,14 @@ def main() -> None:
                    help="relancer la conversion du dernier modèle entraîné (après un échec)")
     p.add_argument("--audio-nettoye", default=None,
                    help="dossier de l'audio nettoyé par l'application (<id>.wav), utilisé à la place du brut")
+    p.add_argument("--amorce", default=None,
+                   help="fichier texte : amorce (vocabulaire) donnée à Whisper en dictée")
+    p.add_argument("--validation-min", type=int, default=40,
+                   help="exemples d'entraînement à partir desquels une partie sert à choisir la meilleure passe")
+    p.add_argument("--sans-augmentation", action="store_true", help="pas de variations du son")
+    p.add_argument("--sans-synthese", action="store_true", help="ignorer les exemples de synthèse")
+    p.add_argument("--max-synthese", type=float, default=1.0,
+                   help="exemples de synthèse au plus, en proportion des exemples réels")
     a = p.parse_args()
 
     global CHILD
@@ -285,10 +393,27 @@ def main() -> None:
     n_clean = use_cleaned_audio(samples, Path(a.audio_nettoye) if a.audio_nettoye else None)
     train_set, eval_set = split(samples, a.eval_fraction)
     on_bench = bool(eval_set) and all(s["banc"] for s in eval_set)
+    train_set, val_set = validation_split(train_set, a.validation_min)
     total_audio = sum(s["duree"] for s in samples)
+    synthetic: list[dict] = [] if a.sans_synthese else load_synthetic(data_dir)
+    if synthetic:
+        cap = max(0, int(len(train_set) * a.max_synthese))
+        ranked = sorted(synthetic, key=lambda s: hashlib.sha1(s["id"].encode()).hexdigest())
+        synthetic = ranked[:cap]
+    amorce = ""
+    if a.amorce:
+        try:
+            amorce = Path(a.amorce).read_text("utf-8").strip()
+        except OSError:
+            amorce = ""
+    prev_text = previous_texts(samples + synthetic)
     emit("preparation", 1, f"{len(train_set)} échantillons d'entraînement, {len(eval_set)} de contrôle"
-         f"{' (banc d’essai)' if on_bench else ''} ({total_audio / 60:.0f} min d'audio"
-         f"{f', {n_clean} nettoyés comme en dictée' if n_clean else ''})")
+         f"{' (banc d’essai)' if on_bench else ''}"
+         f"{f', {len(val_set)} de validation' if val_set else ''}"
+         f"{f', {len(synthetic)} de synthèse' if synthetic else ''}"
+         f" ({total_audio / 60:.0f} min d'audio"
+         f"{f', {n_clean} nettoyés comme en dictée' if n_clean else ''})"
+         f"{' · amorce de dictée' if amorce else ''}")
     lexicon_words = load_lexicon_words(support)
 
     import numpy as np
@@ -321,7 +446,7 @@ def main() -> None:
     model.config.mask_feature_prob = 0.0
     model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
     lora = LoraConfig(r=a.rank, lora_alpha=2 * a.rank, lora_dropout=0.05, bias="none",
-                      target_modules=["q_proj", "k_proj", "v_proj", "out_proj"])
+                      target_modules=["q_proj", "k_proj", "v_proj", "out_proj", "fc1", "fc2"])
     model = get_peft_model(model, lora)
     model.to(device)
     n_train_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
@@ -335,24 +460,70 @@ def main() -> None:
             audio_cache[s["id"]] = x if x is not None else np.zeros(16000, dtype="float32")
         return audio_cache[s["id"]]
 
-    def features(batch):
-        f = processor.feature_extractor([audio(s) for s in batch], sampling_rate=16000,
-                                        return_tensors="pt").input_features
+    aug_rng = np.random.default_rng(1)
+
+    def features(batch, train: bool = False):
+        xs = [audio(s) for s in batch]
+        if train and not a.sans_augmentation:
+            xs = [augment(x, aug_rng) if aug_rng.random() < 0.8 else x for x in xs]
+        f = processor.feature_extractor(xs, sampling_rate=16000, return_tensors="pt").input_features
         return f.to(device)
 
+    tok = processor.tokenizer
     sot = model.config.decoder_start_token_id
+    sot_prev = tok.convert_tokens_to_ids("<|startofprev|>")
+    eot = tok.eos_token_id
+    MAX_PROMPT = 223  # comme WhisperKit
 
-    def labels(batch):
-        seqs = []
+    def prompt_tokens(text: str) -> list[int]:
+        """[<|startofprev|>] + amorce (comme en dictée : « ␣texte », fin gardée)."""
+        if not text:
+            return []
+        ids = [t for t in tok(" " + text, add_special_tokens=False).input_ids if t < eot]
+        return [sot_prev] + ids[-MAX_PROMPT:]
+
+    def train_prompt(s, rng) -> str:
+        """Une fois sur deux sans amorce, sinon vocabulaire et/ou phrase précédente."""
+        r = rng.random()
+        if r < 0.5:
+            return ""
+        prev = prev_text.get(s["id"], "")
+        if not prev and rng.random() < 0.5:
+            other = train_set[int(rng.integers(len(train_set)))]
+            prev = other["ecrit"] if other["id"] != s["id"] else ""
+        prev = " ".join(prev.split())[-200:]
+        if r < 0.75:
+            return amorce or prev
+        return " ".join(x for x in (amorce, prev) if x)
+
+    def decoder_batch(batch, rng):
+        """decoder_input_ids et labels ; l'amorce n'est jamais une cible."""
+        ins, labs = [], []
         for s in batch:
-            ids = processor.tokenizer(" " + s["text"]).input_ids
-            if ids and ids[0] == sot:
-                ids = ids[1:]
-            seqs.append(ids[:440])
-        n = max(len(x) for x in seqs)
-        return torch.tensor([x + [-100] * (n - len(x)) for x in seqs], device=device)
+            target = tok(" " + s["text"]).input_ids  # <|sot|><|fr|><|transcribe|><|notimestamps|> … <|eot|>
+            if not target or target[0] != sot:
+                target = [sot] + target
+            target = target[:441]
+            pre = prompt_tokens(train_prompt(s, rng))
+            pre = pre[:max(0, 448 - len(target))] if pre else pre
+            full = pre + target
+            ins.append(full[:-1])
+            labs.append([-100] * len(pre) + full[len(pre) + 1:])
+        n = max(len(x) for x in ins)
+        dec = torch.tensor([x + [eot] * (n - len(x)) for x in ins], device=device)
+        lab = torch.tensor([x + [-100] * (n - len(x)) for x in labs], device=device)
+        return dec, lab
 
-    def transcribe(subset, stage, p0, p1, adapter: bool):
+    eval_prompt = prompt_tokens(amorce)
+
+    def after_sot(ids) -> list[int]:
+        ids = [int(t) for t in ids]
+        if sot in ids:
+            ids = ids[len(ids) - 1 - ids[::-1].index(sot) + 1:]
+        return ids
+
+    def transcribe(subset, stage, p0, p1, adapter: bool, quiet: bool = False):
+        """Comme en dictée : même amorce (vocabulaire) que l'application."""
         model.eval()
         hyps = []
         bs = max(1, a.batch)
@@ -360,15 +531,19 @@ def main() -> None:
             chunk = subset[i:i + bs]
             with torch.no_grad():
                 kw = dict(input_features=features(chunk), language="fr", task="transcribe",
-                          max_new_tokens=220, num_beams=1, use_cache=True)
+                          max_new_tokens=min(220, 440 - len(eval_prompt)), num_beams=1, use_cache=True)
+                if eval_prompt:
+                    kw["prompt_ids"] = torch.tensor(eval_prompt, device=device)
                 if adapter:
                     out = model.generate(**kw)
                 else:
                     with model.disable_adapter():
                         out = model.generate(**kw)
-            hyps += processor.batch_decode(out, skip_special_tokens=True)
+            hyps += [tok.decode(after_sot(o), skip_special_tokens=True) for o in out]
             done = min(len(subset), i + bs)
-            emit(stage, p0 + (p1 - p0) * done / len(subset), f"Transcription des contrôles {done}/{len(subset)}")
+            if not quiet:
+                emit(stage, p0 + (p1 - p0) * done / len(subset), f"Transcription des contrôles {done}/{len(subset)}")
+        model.train()
         return [h.strip() for h in hyps]
 
     refs = [s["text"] for s in eval_set]
@@ -384,8 +559,16 @@ def main() -> None:
          wer=base_wer)
 
     # 4. Entraînement -----------------------------------------------------
-    epochs = a.epochs or (5 if len(train_set) < 100 else 4 if len(train_set) < 300 else 3)
-    steps_per_epoch = math.ceil(len(train_set) / a.batch)
+    # Avec validation, on prévoit plus de passes : l'arrêt anticipé choisit.
+    if a.epochs:
+        epochs = a.epochs
+    elif val_set:
+        epochs = 8 if len(train_set) < 100 else 6 if len(train_set) < 300 else 4
+    else:
+        epochs = 5 if len(train_set) < 100 else 4 if len(train_set) < 300 else 3
+    real_batches = math.ceil(len(train_set) / a.batch)
+    synth_batches = math.ceil(len(synthetic) / a.batch) if synthetic else 0
+    steps_per_epoch = real_batches + synth_batches
     total_steps = max(1, int(steps_per_epoch * epochs))
     if a.max_steps:
         total_steps = min(total_steps, a.max_steps)
@@ -395,19 +578,65 @@ def main() -> None:
     sched = torch.optim.lr_scheduler.LambdaLR(
         opt, lambda s: (s + 1) / warmup if s < warmup else max(0.0, (total_steps - s) / max(1, total_steps - warmup)))
 
-    emit("entrainement", 0, f"{epochs:g} passes, {total_steps} étapes")
+    emit("entrainement", 0, f"{epochs:g} passes au plus, {total_steps} étapes"
+         f"{' · meilleure passe choisie sur la validation' if val_set else ''}")
     rng = np.random.default_rng(0)
     step = 0
     losses: list[float] = []
     t0 = time.time()
+    trainable = [(n_, p_) for n_, p_ in model.named_parameters() if p_.requires_grad]
+    encoder = model.get_base_model().get_encoder()
+    val_refs = [s["text"] for s in val_set]
+    best = {"score": None, "epoch": 0, "state": None}
+    history: list[dict] = []
+    patience = 0
+    epoch = 0
+
+    def validate(ep: int) -> bool:
+        """Mesure la passe ; garde la meilleure. Faux = arrêter."""
+        nonlocal patience
+        hyps = transcribe(val_set, "entrainement", step / total_steps, step / total_steps, adapter=True, quiet=True)
+        w = wer(val_refs, hyps, content_only=True)
+        g = len(critical_errors(val_refs, hyps, lexicon_words)["erreurs"])
+        n_words = sum(len(words(r, True)) for r in val_refs) or 1
+        score = w + g / n_words  # une erreur grave compte double
+        history.append({"passe": ep, "wer": round(w, 4), "graves": g})
+        better = best["score"] is None or score < best["score"] - 1e-9
+        if better:
+            best.update(score=score, epoch=ep,
+                        state={n_: p_.detach().to("cpu", copy=True) for n_, p_ in trainable})
+            patience = 0
+        else:
+            patience += 1
+        emit("entrainement", step / total_steps,
+             f"Passe {ep} : validation {w * 100:.1f} % d'erreurs, {g} grave(s)"
+             f"{' (meilleure)' if better else ''}", validation=history[-1])
+        return patience < 2
+
     model.train()
     while step < total_steps:
-        order = rng.permutation(len(train_set))
-        for i in range(0, len(order), a.batch):
+        epoch += 1
+        order = [("r", list(rng.permutation(len(train_set))[i:i + a.batch]))
+                 for i in range(0, len(train_set), a.batch)]
+        if synthetic:
+            sp = rng.permutation(len(synthetic))
+            order += [("s", list(sp[i:i + a.batch])) for i in range(0, len(synthetic), a.batch)]
+            order = [order[k] for k in rng.permutation(len(order))]
+        for kind, idx in order:
             if step >= total_steps:
                 break
-            batch = [train_set[j] for j in order[i:i + a.batch]]
-            loss = model(input_features=features(batch), labels=labels(batch)).loss
+            if kind == "r":
+                batch = [train_set[j] for j in idx]
+                dec, lab = decoder_batch(batch, rng)
+                loss = model(input_features=features(batch, train=True),
+                             decoder_input_ids=dec, labels=lab).loss
+            else:
+                # Synthèse : l'encodeur (la voix) n'apprend rien, seul le décodeur (la langue)
+                batch = [synthetic[j] for j in idx]
+                dec, lab = decoder_batch(batch, rng)
+                with torch.no_grad():
+                    enc = encoder(features(batch, train=True)).last_hidden_state
+                loss = 0.5 * model(encoder_outputs=(enc,), decoder_input_ids=dec, labels=lab).loss
             loss.backward()
             torch.nn.utils.clip_grad_norm_(params, 1.0)
             opt.step()
@@ -423,6 +652,16 @@ def main() -> None:
             emit("entrainement", step / total_steps,
                  f"Étape {step}/{total_steps} · perte {avg:.3f} · reste ≈ {remaining / 60:.0f} min",
                  perte=avg)
+        if val_set and not validate(epoch):
+            emit("entrainement", 1, f"Arrêt après la passe {epoch} : la validation ne progresse plus")
+            break
+    if val_set and best["state"] is not None:
+        if history and history[-1]["passe"] != best["epoch"]:
+            with torch.no_grad():
+                for n_, p_ in trainable:
+                    p_.copy_(best["state"][n_].to(p_.device))
+        emit("entrainement", 1, f"Passe retenue : {best['epoch']} sur {epoch}")
+    best["state"] = None
     model.config.use_cache = True
 
     # 5. Évaluation finale ------------------------------------------------
@@ -452,6 +691,9 @@ def main() -> None:
         "graves_avant": len(base_crit["erreurs"]), "graves_apres": len(new_crit["erreurs"]),
         "mots_critiques": base_crit["mots_critiques"],
         "erreurs_graves": new_crit["erreurs"][:12],
+        "validation": history, "passe_retenue": best["epoch"] or None,
+        "echantillons_validation": len(val_set), "echantillons_synthese": len(synthetic),
+        "amorce": bool(amorce), "augmentation": not a.sans_augmentation,
     }
 
     if a.sans_conversion or not (improved or a.installer_toujours):

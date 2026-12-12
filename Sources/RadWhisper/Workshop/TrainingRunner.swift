@@ -60,8 +60,11 @@ final class TrainingRunner: ObservableObject {
 
     var stepTitle: String { Self.steps[stepIndex].title }
 
-    /// - Parameter cleanedAudio: dossier de l'audio nettoyé comme en dictée.
-    func start(cleanedAudio: URL? = nil, resumeConversion: Bool = false) {
+    /// - Parameters:
+    ///   - cleanedAudio: dossier de l'audio nettoyé comme en dictée.
+    ///   - prompt: fichier de l'amorce donnée à Whisper en dictée (vocabulaire).
+    ///   - synthetic: utiliser les exemples de synthèse (décodeur seulement).
+    func start(cleanedAudio: URL? = nil, prompt: URL? = nil, synthetic: Bool = true, resumeConversion: Bool = false) {
         guard !isRunning else { return }
         guard let dir = ModelCatalog.trainingScriptsDirectory else {
             state = .failed("Scripts d'entraînement introuvables dans l'application.")
@@ -72,6 +75,8 @@ final class TrainingRunner: ObservableObject {
         p.arguments = [dir.appendingPathComponent("run.sh").path,
                        "--min-echantillons", "\(Self.minimumSamples)"]
             + (cleanedAudio.map { ["--audio-nettoye", $0.path] } ?? [])
+            + (prompt.map { ["--amorce", $0.path] } ?? [])
+            + (synthetic ? [] : ["--sans-synthese"])
             + (resumeConversion ? ["--conversion-seule"] : [])
         var env = ProcessInfo.processInfo.environment
         env["RADWHISPER_DIR"] = AppPaths.supportDirectory.path

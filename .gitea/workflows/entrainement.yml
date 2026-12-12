@@ -66,17 +66,38 @@ jobs:
           PY
           mkdir -p /tmp/rw-propre && cp "$RADWHISPER_DIR"/entrainement/echantillons/*.wav /tmp/rw-propre/
 
+      - name: Exemples de synthèse et amorce de dictée
+        run: |
+          CLI="$(swift build -c release --arch arm64 --show-bin-path)/radwhisper-cli"
+          rm -rf "$RADWHISPER_DIR/entrainement/synthese"
+          cat > /tmp/rw-corpus.txt <<'TXT'
+          Échographie abdominale. Le foie est de taille normale, d'échostructure homogène.
+          Pas de dilatation des voies biliaires intra ou extra-hépatiques.
+          Les reins sont de taille normale, sans hydronéphrose.
+          Conclusion : absence d'anomalie échographique.
+          TXT
+          "$CLI" synthese /tmp/rw-corpus.txt --sans-ponctuation | tee /tmp/rw-synth.txt
+          grep -q "exemple(s) de synthèse" /tmp/rw-synth.txt
+          ls "$RADWHISPER_DIR/entrainement/synthese" | grep -c '\.wav$'
+          # Deuxième passage : rien n'est refait (cache)
+          "$CLI" synthese /tmp/rw-corpus.txt --sans-ponctuation
+          echo "hépatique, hydronéphrose, échostructure." > /tmp/rw-amorce.txt
+
       - name: Entraînement avec échec simulé de la conversion
         run: |
           set +e
           RW_TEST_ECHEC_CONVERSION=1 ./training/run.sh --base openai/whisper-tiny --min-echantillons 8 \
-            --max-steps 12 --batch 4 --installer-toujours --nom perso-ci --audio-nettoye /tmp/rw-propre | tee /tmp/rw-train.txt
+            --max-steps 12 --batch 4 --installer-toujours --nom perso-ci --audio-nettoye /tmp/rw-propre \
+            --amorce /tmp/rw-amorce.txt --validation-min 4 | tee /tmp/rw-train.txt
           code=${PIPESTATUS[0]}
           set -e
           [ "$code" -ne 0 ] || { echo "l'échec simulé n'a pas eu lieu"; exit 1; }
           grep -q "de contrôle (banc d’essai)" /tmp/rw-train.txt
           grep -q "nettoyés comme en dictée" /tmp/rw-train.txt
           grep -q "mots critiques" /tmp/rw-train.txt
+          grep -q "de synthèse" /tmp/rw-train.txt
+          grep -q "amorce de dictée" /tmp/rw-train.txt
+          grep -q "Passe retenue" /tmp/rw-train.txt
 
       - name: Reprise de la conversion seule
         run: |
@@ -88,5 +109,6 @@ jobs:
           ls -la "$RADWHISPER_DIR/models/perso-ci"
           cat "$RADWHISPER_DIR/models/perso-ci/rapport.json"
           grep -q '"graves_apres"' "$RADWHISPER_DIR/models/perso-ci/rapport.json"
+          grep -q '"passe_retenue"' "$RADWHISPER_DIR/models/perso-ci/rapport.json"
           "$CLI" modeles
           "$CLI" fichier /tmp/rw-ech-1.aiff --modele perso-ci

@@ -64,6 +64,9 @@ func runAll() {
     run("Speller.fichier") { SpellerTests().fichier() }
     run("Bench.erreursGraves") { BenchTests().erreursGraves() }
     run("Bench.choixDuBanc") { BenchTests().choixDuBanc() }
+    run("Targeted.motsRates") { TargetedTests().motsRates() }
+    run("Targeted.classement") { TargetedTests().classement() }
+    run("Targeted.syntheseStockage") { try TargetedTests().syntheseStockage() }
     run("Stream.coupureALaPause") { try StreamTests().coupureALaPause() }
     run("Stream.pasDeCoupureSansPauseLongue") { StreamTests().pasDeCoupureSansPauseLongue() }
     run("Stream.coupureForcee") { try StreamTests().coupureForcee() }

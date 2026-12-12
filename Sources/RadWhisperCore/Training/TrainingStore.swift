@@ -110,6 +110,9 @@ public struct BenchResult: Codable, Identifiable, Equatable, Sendable {
 ///       echantillons/<id>.json      métadonnées (TrainingSample)
 ///       audio-nettoye/<réglage>/    audio nettoyé pour l'entraînement
 ///       banc-essai.json             mesures sur le banc d'essai
+///       mots-difficiles.json        mots ratés lors de la dernière mesure
+///       synthese/<clé>.wav|.json    passages lus par une voix du Mac
+///       amorce.txt                  amorce de dictée donnée à l'entraînement
 ///
 /// Le dossier est exclu des sauvegardes Time Machine (données de santé).
 public final class TrainingStore: @unchecked Sendable {
@@ -234,6 +237,67 @@ public final class TrainingStore: @unchecked Sendable {
         if all.count > 50 { all.removeFirst(all.count - 50) }
         lock.lock(); defer { lock.unlock() }
         try Self.encoder.encode(all).write(to: benchResultsURL, options: .atomic)
+    }
+
+    // MARK: Lecture ciblée
+
+    private var weakWordsURL: URL { root.appendingPathComponent("mots-difficiles.json") }
+
+    public func loadWeakWords() -> TargetedReading.WeakWords? {
+        lock.lock(); defer { lock.unlock() }
+        guard let d = try? Data(contentsOf: weakWordsURL) else { return nil }
+        return try? Self.decoder.decode(TargetedReading.WeakWords.self, from: d)
+    }
+
+    public func saveWeakWords(_ w: TargetedReading.WeakWords) throws {
+        lock.lock(); defer { lock.unlock() }
+        try Self.encoder.encode(w).write(to: weakWordsURL, options: .atomic)
+    }
+
+    // MARK: Exemples de synthèse (décodeur seulement)
+
+    public var syntheticDirectory: URL { root.appendingPathComponent("synthese", isDirectory: true) }
+    public var promptURL: URL { root.appendingPathComponent("amorce.txt") }
+
+    /// Métadonnées d'un exemple de synthèse (lu par l'entraînement).
+    public struct SyntheticSample: Codable, Equatable, Sendable {
+        public var texteEcrit: String
+        public var texteCible: String
+        public var voix: String
+        public var rapportId: UUID?
+        public var segment: Int?
+        public init(texteEcrit: String, texteCible: String, voix: String, rapportId: UUID?, segment: Int?) {
+            self.texteEcrit = texteEcrit
+            self.texteCible = texteCible
+            self.voix = voix
+            self.rapportId = rapportId
+            self.segment = segment
+        }
+    }
+
+    /// Clé stable d'un passage de synthèse (texte dit + voix) : un passage
+    /// déjà synthétisé n'est pas refait.
+    public static func syntheticKey(spoken: String, voice: String) -> String {
+        var h: UInt64 = 0xcbf2_9ce4_8422_2325
+        for b in (voice + "\u{1F}" + spoken).utf8 { h = (h ^ UInt64(b)) &* 0x100_0000_01b3 }
+        return String(h, radix: 16)
+    }
+
+    public func syntheticKeys() -> Set<String> {
+        let files = (try? fm.contentsOfDirectory(at: syntheticDirectory, includingPropertiesForKeys: nil)) ?? []
+        return Set(files.filter { $0.pathExtension == "wav" }.map { $0.deletingPathExtension().lastPathComponent })
+    }
+
+    public func saveSynthetic(_ meta: SyntheticSample, key: String) throws {
+        try Self.encoder.encode(meta).write(to: syntheticDirectory.appendingPathComponent("\(key).json"), options: .atomic)
+    }
+
+    /// Retire les exemples de synthèse qui ne correspondent plus au corpus.
+    public func pruneSynthetic(keeping keys: Set<String>) {
+        let files = (try? fm.contentsOfDirectory(at: syntheticDirectory, includingPropertiesForKeys: nil)) ?? []
+        for f in files where !keys.contains(f.deletingPathExtension().lastPathComponent) {
+            try? fm.removeItem(at: f)
+        }
     }
 
     public func deleteAllSamples() {
