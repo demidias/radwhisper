@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import gc
 import hashlib
 import json
 import math
@@ -348,6 +349,8 @@ def main() -> None:
     p.add_argument("--lr", type=float, default=3e-4)
     p.add_argument("--batch", type=int, default=4)
     p.add_argument("--rank", type=int, default=32, help="rang LoRA")
+    p.add_argument("--micro-batch", type=int, default=2,
+                   help="exemples traités à la fois (mémoire) ; les gradients sont cumulés jusqu'à --batch")
     p.add_argument("--min-echantillons", type=int, default=30)
     p.add_argument("--eval-fraction", type=float, default=0.1)
     p.add_argument("--nom", default=None, help="nom du modèle installé (défaut : perso-AAAAMMJJ-HHMM)")
@@ -446,7 +449,9 @@ def main() -> None:
     model.config.mask_feature_prob = 0.0
     model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
     lora = LoraConfig(r=a.rank, lora_alpha=2 * a.rank, lora_dropout=0.05, bias="none",
-                      target_modules=["q_proj", "k_proj", "v_proj", "out_proj", "fc1", "fc2"])
+                      # attention partout ; couches denses du décodeur seulement (vocabulaire),
+                      # celles de l'encodeur doubleraient la mémoire sur le Mac
+                      target_modules=r".*\.(q_proj|k_proj|v_proj|out_proj)$|.*decoder\.layers\.\d+\.(fc1|fc2)$")
     model = get_peft_model(model, lora)
     model.to(device)
     n_train_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
@@ -522,27 +527,48 @@ def main() -> None:
             ids = ids[len(ids) - 1 - ids[::-1].index(sot) + 1:]
         return ids
 
+    def free_memory():
+        gc.collect()
+        if device == "mps":
+            torch.mps.empty_cache()
+
+    def is_oom(e: Exception) -> bool:
+        return "out of memory" in str(e).lower()
+
+    def generate(chunk, adapter: bool):
+        with torch.no_grad():
+            kw = dict(input_features=features(chunk), language="fr", task="transcribe",
+                      max_new_tokens=min(220, 440 - len(eval_prompt)), num_beams=1, use_cache=True)
+            if eval_prompt:
+                kw["prompt_ids"] = torch.tensor(eval_prompt, device=device)
+            if adapter:
+                out = model.generate(**kw)
+            else:
+                with model.disable_adapter():
+                    out = model.generate(**kw)
+        return [tok.decode(after_sot(o), skip_special_tokens=True) for o in out]
+
     def transcribe(subset, stage, p0, p1, adapter: bool, quiet: bool = False):
-        """Comme en dictée : même amorce (vocabulaire) que l'application."""
+        """Comme en dictée : même amorce (vocabulaire) que l'application.
+        Mémoire saturée : on libère et on reprend exemple par exemple."""
         model.eval()
+        free_memory()
         hyps = []
-        bs = max(1, a.batch)
+        bs = max(1, min(a.micro_batch, a.batch))
         for i in range(0, len(subset), bs):
             chunk = subset[i:i + bs]
-            with torch.no_grad():
-                kw = dict(input_features=features(chunk), language="fr", task="transcribe",
-                          max_new_tokens=min(220, 440 - len(eval_prompt)), num_beams=1, use_cache=True)
-                if eval_prompt:
-                    kw["prompt_ids"] = torch.tensor(eval_prompt, device=device)
-                if adapter:
-                    out = model.generate(**kw)
-                else:
-                    with model.disable_adapter():
-                        out = model.generate(**kw)
-            hyps += [tok.decode(after_sot(o), skip_special_tokens=True) for o in out]
+            try:
+                hyps += generate(chunk, adapter)
+            except RuntimeError as e:
+                if not is_oom(e):
+                    raise
+                free_memory()
+                for one in chunk:
+                    hyps += generate([one], adapter)
             done = min(len(subset), i + bs)
             if not quiet:
                 emit(stage, p0 + (p1 - p0) * done / len(subset), f"Transcription des contrôles {done}/{len(subset)}")
+        free_memory()
         model.train()
         return [h.strip() for h in hyps]
 
@@ -595,7 +621,18 @@ def main() -> None:
     def validate(ep: int) -> bool:
         """Mesure la passe ; garde la meilleure. Faux = arrêter."""
         nonlocal patience
-        hyps = transcribe(val_set, "entrainement", step / total_steps, step / total_steps, adapter=True, quiet=True)
+        try:
+            hyps = transcribe(val_set, "entrainement", step / total_steps, step / total_steps, adapter=True, quiet=True)
+        except RuntimeError as e:
+            if not is_oom(e):
+                raise
+            free_memory()
+            emit("entrainement", step / total_steps,
+                 f"Passe {ep} : mémoire insuffisante pour la validation, elle est abandonnée "
+                 "(l'entraînement continue sans choix de la meilleure passe)")
+            val_set.clear()
+            best.update(state=None, epoch=0)
+            return True
         w = wer(val_refs, hyps, content_only=True)
         g = len(critical_errors(val_refs, hyps, lexicon_words)["erreurs"])
         n_words = sum(len(words(r, True)) for r in val_refs) or 1
@@ -625,26 +662,32 @@ def main() -> None:
         for kind, idx in order:
             if step >= total_steps:
                 break
-            if kind == "r":
-                batch = [train_set[j] for j in idx]
-                dec, lab = decoder_batch(batch, rng)
-                loss = model(input_features=features(batch, train=True),
-                             decoder_input_ids=dec, labels=lab).loss
-            else:
-                # Synthèse : l'encodeur (la voix) n'apprend rien, seul le décodeur (la langue)
-                batch = [synthetic[j] for j in idx]
-                dec, lab = decoder_batch(batch, rng)
-                with torch.no_grad():
-                    enc = encoder(features(batch, train=True)).last_hidden_state
-                loss = 0.5 * model(encoder_outputs=(enc,), decoder_input_ids=dec, labels=lab).loss
-            loss.backward()
+            batch = [(train_set if kind == "r" else synthetic)[j] for j in idx]
+            mb = max(1, min(a.micro_batch, len(batch)))
+            loss_sum = 0.0
+            for k in range(0, len(batch), mb):
+                part = batch[k:k + mb]
+                weight = len(part) / len(batch)
+                dec, lab = decoder_batch(part, rng)
+                if kind == "r":
+                    loss = model(input_features=features(part, train=True),
+                                 decoder_input_ids=dec, labels=lab).loss
+                else:
+                    # Synthèse : l'encodeur (la voix) n'apprend rien, seul le décodeur (la langue)
+                    with torch.no_grad():
+                        enc = encoder(features(part, train=True)).last_hidden_state
+                    loss = 0.5 * model(encoder_outputs=(enc,), decoder_input_ids=dec, labels=lab).loss
+                (loss * weight).backward()
+                loss_sum += float(loss.detach().cpu()) * weight
+                del loss, dec, lab
+            loss = torch.tensor(loss_sum)
             torch.nn.utils.clip_grad_norm_(params, 1.0)
             opt.step()
             sched.step()
             opt.zero_grad(set_to_none=True)
             step += 1
             losses.append(float(loss.detach().cpu()))
-            if device == "mps" and step % 20 == 0:
+            if device == "mps" and step % 10 == 0:
                 torch.mps.empty_cache()
             elapsed = time.time() - t0
             remaining = elapsed / step * (total_steps - step)
