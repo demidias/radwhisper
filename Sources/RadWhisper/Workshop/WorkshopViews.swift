@@ -385,6 +385,8 @@ struct BenchBox: View {
                             .disabled(model.samples.count < 10)
                         } else {
                             Button("Mesurer le modèle actuel (\(model.controller.activeModel))") { model.measureBench() }
+                            Button("Choisir de nouveaux exemples réservés…") { model.renewBench() }
+                                .help("Remplace les exemples du banc par un nouveau tirage, de préférence des exemples récents qu'aucun modèle n'a vus")
                         }
                         if !model.benchStatus.isEmpty {
                             Text(model.benchStatus).font(.caption).foregroundStyle(.secondary)
@@ -398,6 +400,7 @@ struct BenchBox: View {
                         }
                         .font(.caption.bold())
                         ForEach(model.benchResults.suffix(6).reversed()) { r in
+                            let other = r.banc.map { $0 != model.benchSignature } ?? false
                             GridRow {
                                 Text(r.date.formatted(date: .abbreviated, time: .shortened))
                                 Text(r.modele).lineLimit(1)
@@ -405,8 +408,10 @@ struct BenchBox: View {
                                 Text(String(format: "%.1f %%", r.wer * 100)).monospacedDigit()
                                 Text("\(r.graves.erreurs.count) / \(r.graves.motsCritiques) mots critiques").monospacedDigit()
                                     .foregroundStyle(r.graves.erreurs.isEmpty ? Color.green : Color.primary)
+                                if other { Text("ancien banc").foregroundStyle(.secondary) }
                             }
                             .font(.caption)
+                            .opacity(other ? 0.5 : 1)
                         }
                     }
                     if let last = model.benchResults.last, !last.graves.erreurs.isEmpty {

@@ -35,5 +35,22 @@ struct BenchTests {
         expect(!a.contains(samples[3].id), "exemple sans texte choisi")
         // Stable : même choix dans un autre ordre, et en ajoutant des exemples on garde le même ordre relatif
         expect(TrainingStore.pickBench(samples.reversed(), count: 18) == a)
+        // Nouveau banc : autre tirage, sans les exemples du banc actuel
+        let b = TrainingStore.pickBench(samples, count: 18, salt: "2", excluding: Set(a))
+        expect(b.count == 18 && Set(b).isDisjoint(with: a), "nouveau banc \(b.count)")
+        expect(TrainingStore.pickBench(samples, count: 18, salt: "2") != a, "autre tirage")
+        // Plus assez d'exemples hors banc : on prend ce qui reste
+        expect(TrainingStore.pickBench(samples, count: 60, excluding: Set(a)).count == 69 - 18)
+        // Empreinte indépendante de l'ordre
+        expect(TrainingStore.benchSignature(a) == TrainingStore.benchSignature(a.reversed()))
+        expect(TrainingStore.benchSignature(a) != TrainingStore.benchSignature(b))
+        // Mesures anciennes rattachées à l'ancien banc
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("rw-banc-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = TrainingStore(root: dir)
+        try? store.appendBenchResult(BenchResult(modele: "base", reductionBruit: "doux", exemples: 18, wer: 0.1,
+                                                 graves: CriticalErrors.Report()))
+        store.signUnsignedBenchResults("abc")
+        expect(store.loadBenchResults().first?.banc == "abc")
     }
 }

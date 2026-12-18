@@ -726,6 +726,84 @@ final class WorkshopModel: ObservableObject {
         }
     }
 
+    /// Empreinte du banc actuel (les mesures faites sur un autre banc ne se comparent pas).
+    var benchSignature: String { TrainingStore.benchSignature(benchSamples.map(\.id)) }
+
+    /// Début du dernier entraînement d'un modèle installé : les exemples
+    /// enregistrés après n'ont été vus par aucun modèle personnalisé.
+    var lastTrainingStart: Date? {
+        ModelCatalog.personalModels().compactMap { m -> Date? in
+            let url = m.folder.appendingPathComponent("rapport.json")
+            guard let end = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+            else { return nil }
+            return end.addingTimeInterval(-60 * (m.report?.dureeMin ?? 90))
+        }.max()
+    }
+
+    /// Remplace les exemples réservés au banc par un nouveau tirage : de
+    /// préférence parmi les exemples récents qu'aucun modèle n'a vus.
+    func renewBench() {
+        let current = Set(benchSamples.map(\.id))
+        let eligible = TrainingStore.benchEligible(samples).filter { !current.contains($0.id) }
+        let since = lastTrainingStart
+        let fresh = since.map { d in eligible.filter { $0.date > d } } ?? eligible
+        guard eligible.count >= 5 else {
+            message = "Il faut au moins 5 exemples hors banc, avec un texte validé, pour en réserver de nouveaux."
+            return
+        }
+
+        let alert = NSAlert()
+        alert.messageText = "Choisir de nouveaux exemples réservés ?"
+        alert.informativeText = """
+            Les \(current.count) exemples actuels du banc reviennent à l'entraînement ; de nouveaux exemples \
+            sont réservés à la mesure. Les mesures déjà faites portent sur l'ancien banc : elles restent \
+            dans l'historique mais ne se comparent plus aux nouvelles (mesurez à nouveau vos modèles).
+            """
+        let popup = NSPopUpButton(frame: .zero, pullsDown: false)
+        let freshTitle = since == nil
+            ? "Parmi tous les exemples hors banc (\(fresh.count))"
+            : "Parmi les exemples récents, jamais vus par vos modèles (\(fresh.count))"
+        popup.addItem(withTitle: freshTitle)
+        if since != nil {
+            popup.addItem(withTitle: "Parmi tous les exemples hors banc (\(eligible.count)) — mesure optimiste pour les modèles déjà entraînés")
+        }
+        if fresh.count < 5 && since != nil { popup.selectItem(at: 1) }
+        popup.autoenablesItems = false
+        popup.item(at: 0)?.isEnabled = fresh.count >= 5
+        let field = NSTextField(string: "\(min(TrainingStore.benchSize(for: samples.count), eligible.count))")
+        field.alignment = .right
+        field.widthAnchor.constraint(equalToConstant: 60).isActive = true
+        let countRow = NSStackView(views: [NSTextField(labelWithString: "Nombre d'exemples réservés :"), field])
+        countRow.orientation = .horizontal
+        let stack = NSStackView(views: [popup, countRow])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 8
+        stack.frame = NSRect(x: 0, y: 0, width: 460, height: 60)
+        alert.accessoryView = stack
+        alert.addButton(withTitle: "Réserver")
+        alert.addButton(withTitle: "Annuler")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+
+        let pool = popup.indexOfSelectedItem == 0 ? fresh : eligible
+        let wanted = max(5, min(40, Int(field.stringValue.trimmingCharacters(in: .whitespaces)) ?? 0))
+        let ids = Set(TrainingStore.pickBench(pool, count: wanted, salt: UUID().uuidString))
+        guard ids.count >= 5 else {
+            message = "Pas assez d'exemples disponibles (\(ids.count)) : il en faut au moins 5."
+            return
+        }
+        // Les mesures antérieures restent attachées à l'ancien banc
+        store.signUnsignedBenchResults(benchSignature)
+        for i in samples.indices {
+            let on = ids.contains(samples[i].id)
+            guard samples[i].isBench != on else { continue }
+            samples[i].banc = on ? true : nil
+            try? store.update(samples[i])
+        }
+        benchResults = store.loadBenchResults()
+        message = "\(ids.count) nouveaux exemples réservés au banc d'essai\(ids.count < wanted ? " (tous ceux disponibles)" : "") : mesurez à nouveau vos modèles."
+    }
+
     func setBench(_ sample: TrainingSample, _ on: Bool) {
         guard let i = samples.firstIndex(where: { $0.id == sample.id }) else { return }
         samples[i].banc = on ? true : nil
@@ -778,7 +856,8 @@ final class WorkshopModel: ObservableObject {
             }
             guard n > 0 else { benchStatus = "Audio du banc illisible"; return }
             let r = BenchResult(modele: modelName, reductionBruit: mode.rawValue, exemples: n,
-                                wer: errors / Double(n), graves: graves)
+                                wer: errors / Double(n), graves: graves,
+                                banc: TrainingStore.benchSignature(bench.map(\.id)))
             try? store.appendBenchResult(r)
             benchResults = store.loadBenchResults()
             let ww = TargetedReading.WeakWords(modele: modelName, mots: missed)

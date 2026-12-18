@@ -87,8 +87,13 @@ public struct BenchResult: Codable, Identifiable, Equatable, Sendable {
     /// Taux d'erreur sur les mots (texte final vs texte écrit validé)
     public var wer: Double
     public var graves: CriticalErrors.Report
+    /// Empreinte des exemples du banc au moment de la mesure : deux mesures
+    /// ne se comparent que sur le même banc (absent : mesure ancienne).
+    public var banc: String?
 
-    public init(modele: String, reductionBruit: String, exemples: Int, wer: Double, graves: CriticalErrors.Report) {
+    public init(modele: String, reductionBruit: String, exemples: Int, wer: Double, graves: CriticalErrors.Report,
+                banc: String? = nil) {
+        self.banc = banc
         self.modele = modele
         self.reductionBruit = reductionBruit
         self.exemples = exemples
@@ -208,18 +213,31 @@ public final class TrainingStore: @unchecked Sendable {
         min(40, max(10, Int((Double(count) * 0.25).rounded())))
     }
 
-    /// Choix déterministe des exemples du banc : dictées et lectures mêlées,
-    /// tirées dans un ordre stable (empreinte de l'identifiant), avec un
-    /// texte écrit de référence.
-    public static func pickBench(_ samples: [TrainingSample], count: Int) -> [UUID] {
+    /// Exemples pouvant servir au banc : texte écrit de référence, ≤ 29,5 s.
+    public static func benchEligible(_ samples: [TrainingSample]) -> [TrainingSample] {
+        samples.filter { !$0.texteEcrit.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.duree <= 29.5 }
+    }
+
+    /// Choix des exemples du banc : dictées et lectures mêlées, tirées dans
+    /// un ordre stable (empreinte de l'identifiant). Un autre `salt` donne un
+    /// autre tirage ; `excluding` écarte des exemples (banc précédent).
+    public static func pickBench(_ samples: [TrainingSample], count: Int, salt: String = "",
+                                 excluding: Set<UUID> = []) -> [UUID] {
         func key(_ id: UUID) -> UInt64 {   // FNV-1a
             var h: UInt64 = 0xcbf2_9ce4_8422_2325
-            for b in id.uuidString.utf8 { h = (h ^ UInt64(b)) &* 0x100_0000_01b3 }
+            for b in (salt + id.uuidString).utf8 { h = (h ^ UInt64(b)) &* 0x100_0000_01b3 }
             return h
         }
-        return samples.filter { !$0.texteEcrit.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.duree <= 29.5 }
+        return benchEligible(samples).filter { !excluding.contains($0.id) }
             .sorted { key($0.id) < key($1.id) }
             .prefix(count).map(\.id)
+    }
+
+    /// Empreinte d'un ensemble d'exemples du banc (indépendante de l'ordre).
+    public static func benchSignature(_ ids: [UUID]) -> String {
+        var h: UInt64 = 0xcbf2_9ce4_8422_2325
+        for b in ids.map(\.uuidString).sorted().joined(separator: ",").utf8 { h = (h ^ UInt64(b)) &* 0x100_0000_01b3 }
+        return String(h, radix: 16)
     }
 
     /// Résultats des mesures sur le banc d'essai (du plus ancien au plus récent).
@@ -229,6 +247,16 @@ public final class TrainingStore: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         guard let d = try? Data(contentsOf: benchResultsURL) else { return [] }
         return (try? Self.decoder.decode([BenchResult].self, from: d)) ?? []
+    }
+
+    /// Attribue au banc `signature` les mesures faites avant que les mesures
+    /// ne portent l'empreinte de leur banc.
+    public func signUnsignedBenchResults(_ signature: String) {
+        var all = loadBenchResults()
+        guard all.contains(where: { $0.banc == nil }) else { return }
+        for i in all.indices where all[i].banc == nil { all[i].banc = signature }
+        lock.lock(); defer { lock.unlock() }
+        try? Self.encoder.encode(all).write(to: benchResultsURL, options: .atomic)
     }
 
     public func appendBenchResult(_ r: BenchResult) throws {
