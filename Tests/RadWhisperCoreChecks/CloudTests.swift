@@ -98,6 +98,11 @@ struct CloudContextTests {
         expect(c.contains("Ne corrige jamais le fond") && c.contains("chaque négation"))
         expect(c.contains("L4-L5") && c.contains("BI-RADS 4"))
         expect(CloudPrompts.system(.improve).contains("Usages de radiologie"))
+        // Toujours en français, sans traduction
+        for t: CloudPrompts.Task in [.correct(style: "compte_rendu"), .improve, .generate(type: "IRM", subject: "", count: 1)] {
+            expect(CloudPrompts.system(t).contains("rédigé en FRANÇAIS"), "langue absente : \(t)")
+            expect(CloudPrompts.user(t, text: "x").contains("en français"), "langue absente (demande) : \(t)")
+        }
         expect(CloudPrompts.system(.improve) == CloudPrompts.system(.improve, context: .none))
         expect(CloudPrompts.system(.generate(type: "IRM", subject: "", count: 1), context: ctx).contains("invente un contenu différent"))
     }

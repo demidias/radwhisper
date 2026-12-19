@@ -35,8 +35,19 @@ public enum CloudPrompts {
     public static let maxExampleCharacters = 3000
     public static let maxExamples = 5
 
+    /// Langue : toujours le français de France.
+    private static let french = """
+        Langue : le texte est rédigé en FRANÇAIS (France), par un radiologue français, pour des \
+        patients et des confrères français. Réponds exclusivement en français, avec l'orthographe, \
+        la grammaire, la typographie (virgule décimale) et la terminologie médicale françaises. \
+        Ne traduis jamais le texte et ne le passe pas en anglais ; n'emploie un terme anglais que \
+        s'il est consacré dans les comptes rendus français (sigles, séquences IRM, classifications : \
+        T2 FLAIR, BI-RADS, PET-scan…) ou s'il a été dicté tel quel.
+        """
+
     private static let facts = """
         Règles absolues :
+        - le texte et ta réponse sont en français : jamais de traduction ;
         - conserve STRICTEMENT toutes les informations médicales : chaque constatation, chaque chiffre, \
         mesure et unité, chaque négation (pas, sans, absence, aucun, ni, non) et la latéralité \
         (droite, gauche, bilatéral) ;
@@ -122,7 +133,7 @@ public enum CloudPrompts {
                 dicté. Ne corrige jamais le fond : une incohérence apparente (côté, mesure, \
                 conclusion) est laissée telle quelle, c'est au médecin d'en juger.
 
-                """ + conventions + "\n\n" + facts
+                """ + french + "\n\n" + conventions + "\n\n" + facts
             if style == "courrier" { p += "\nContexte : courrier à un confrère, garde les formules de politesse." }
             if style == "compte_rendu" { p += "\nContexte : compte rendu d'imagerie ; le style télégraphique est accepté." }
             return p
@@ -137,7 +148,7 @@ public enum CloudPrompts {
                 de deux-points, une constatation par phrase ou par ligne, une conclusion synthétique \
                 reprenant uniquement les éléments déjà décrits.
 
-                """ + conventions + "\n\n" + facts
+                """ + french + "\n\n" + conventions + "\n\n" + facts
         case .generate:
             return """
                 Tu es radiologue et rédiges des comptes rendus d'imagerie FICTIFS en français, \
@@ -151,7 +162,8 @@ public enum CloudPrompts {
                 injecté »), sans le mot « Titre ».
                 - Sépare les comptes rendus par une ligne contenant exactement \(reportSeparator)
                 - Aucun texte avant le premier compte rendu ni après le dernier ; pas de Markdown.
-                """
+
+                """ + french
         }
     }
 
@@ -203,12 +215,12 @@ public enum CloudPrompts {
     public static func user(_ task: Task, text: String) -> String {
         switch task {
         case .correct:
-            return "Texte dicté à corriger et mettre en forme :\n\n" + text
+            return "Texte dicté en français à corriger et mettre en forme (réponds en français) :\n\n" + text
         case .improve:
-            return "Compte rendu à améliorer et mettre en page :\n\n" + text
+            return "Compte rendu en français à améliorer et mettre en page (réponds en français) :\n\n" + text
         case .generate(let type, let subject, let count):
             let n = max(1, min(10, count))
-            var s = "Rédige \(n) compte\(n > 1 ? "s" : "") rendu\(n > 1 ? "s" : "") d'examen de type « \(type) »"
+            var s = "Rédige en français \(n) compte\(n > 1 ? "s" : "") rendu\(n > 1 ? "s" : "") d'examen de type « \(type) »"
             let subj = subject.trimmingCharacters(in: .whitespacesAndNewlines)
             s += subj.isEmpty
                 ? ", avec des indications et des résultats variés (normaux et pathologiques)."
