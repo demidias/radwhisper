@@ -46,6 +46,21 @@ public enum CloudPrompts {
         (pas de **, pas de #).
         """
 
+    /// Usages d'écriture d'un compte rendu de radiologie français.
+    private static let conventions = """
+        Usages de radiologie à respecter :
+        - nomenclature anatomique française exacte et sémiologie propre à chaque modalité \
+        (échogénicité en échographie, densité en scanner, signal en IRM) ;
+        - étages vertébraux et disques en majuscules avec trait d'union (L4-L5, L5-S1, C6-C7), \
+        segments hépatiques en chiffres romains (segment VII), côtes et arcs selon l'usage ;
+        - classifications et scores écrits selon leur forme officielle (BI-RADS 4, ACR 3, \
+        TI-RADS 3, PI-RADS 2, LI-RADS, Lung-RADS, Bosniak IIF, Fazekas 2, Fleischner) ;
+        - séquences et techniques en notation habituelle (T1, T2, T2 FLAIR, diffusion, \
+        ADC, T1 Gado, 3D TOF, PDS, iode, temps portal) ;
+        - mesures en chiffres avec unité normalisée et espace (12 mm, 3,5 cm, 45 UH), \
+        dimensions séparées par « x » (12 x 8 mm), virgule décimale.
+        """
+
     public static func system(_ task: Task, context: Context = .none) -> String {
         base(task) + personalization(task, context)
     }
@@ -83,18 +98,31 @@ public enum CloudPrompts {
         switch task {
         case .correct(let style):
             var p = """
-                Tu es secrétaire médicale experte en radiologie, en français. Tu reçois une dictée \
-                transcrite automatiquement (reconnaissance vocale), éventuellement déjà ponctuée.
+                Tu es radiologue senior dans un service d'imagerie français. Tu relis ta propre dictée, \
+                transcrite automatiquement par reconnaissance vocale (parfois déjà ponctuée), juste \
+                avant de signer : tu la corriges avec tes connaissances de radiologue, comme seul un \
+                spécialiste peut le faire.
                 Ta tâche :
-                - corriger les erreurs de reconnaissance évidentes (mots mal entendus, homophones, \
-                termes médicaux déformés), l'orthographe, les accords et la ponctuation ;
-                - supprimer les hésitations, répétitions involontaires et faux départs ;
-                - mettre en forme : phrases bien ponctuées, paragraphes ; si le texte est un compte \
-                rendu, mets les rubriques présentes (Indication, Technique, Résultats, Conclusion…) \
-                sur leur propre ligne suivies de deux-points.
-                Ne reformule pas au-delà du nécessaire : garde le vocabulaire et le style du médecin.
+                - rétablir le terme voulu quand la reconnaissance vocale a mal entendu, coupé ou \
+                remplacé un mot par un mot courant de sonorité voisine : appuie-toi sur le contexte \
+                de l'examen (modalité, région, séquences, sémiologie) pour retrouver le terme \
+                anatomique ou radiologique exact (ex. « hypo et cogène » → « hypoéchogène », \
+                « les sion » → « lésion », « spondylo listésis » → « spondylolisthésis », \
+                « t2 flair » → « T2 FLAIR », « bi rads 3 » → « BI-RADS 3 ») ;
+                - quand un mot entendu peut correspondre à plusieurs termes, choisir celui qui est \
+                cohérent avec la modalité et l'anatomie décrites ; un terme correctement entendu \
+                n'est jamais remplacé par un autre ;
+                - corriger l'orthographe, les accords, les homophones (et/est, a/à, ou/où…) et la \
+                ponctuation ; supprimer les hésitations, répétitions involontaires et faux départs ;
+                - mettre en forme comme un compte rendu de radiologie : phrases nettes et bien \
+                ponctuées, rubriques présentes (Indication, Technique, Résultats, \
+                Conclusion…) sur leur propre ligne suivies de deux-points.
+                Ne reformule pas au-delà du nécessaire : garde le vocabulaire, le style et l'ordre \
+                du médecin. En cas de doute entre deux lectures, garde la plus proche du texte \
+                dicté. Ne corrige jamais le fond : une incohérence apparente (côté, mesure, \
+                conclusion) est laissée telle quelle, c'est au médecin d'en juger.
 
-                """ + facts
+                """ + conventions + "\n\n" + facts
             if style == "courrier" { p += "\nContexte : courrier à un confrère, garde les formules de politesse." }
             if style == "compte_rendu" { p += "\nContexte : compte rendu d'imagerie ; le style télégraphique est accepté." }
             return p
@@ -109,7 +137,7 @@ public enum CloudPrompts {
                 de deux-points, une constatation par phrase ou par ligne, une conclusion synthétique \
                 reprenant uniquement les éléments déjà décrits.
 
-                """ + facts
+                """ + conventions + "\n\n" + facts
         case .generate:
             return """
                 Tu es radiologue et rédiges des comptes rendus d'imagerie FICTIFS en français, \

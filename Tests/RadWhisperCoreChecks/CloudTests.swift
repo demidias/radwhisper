@@ -92,6 +92,12 @@ struct CloudContextTests {
         expect(sys.contains("BI-RADS ; hépatomégalie"))
         expect(sys.contains("<modele_1>") && sys.contains("N'en reprends JAMAIS le contenu"))
         expect(sys.hasPrefix(CloudPrompts.system(.correct(style: "compte_rendu"))))
+        // Correction en radiologue, sans toucher au fond
+        let c = CloudPrompts.system(.correct(style: "compte_rendu"))
+        expect(c.hasPrefix("Tu es radiologue senior"))
+        expect(c.contains("Ne corrige jamais le fond") && c.contains("chaque négation"))
+        expect(c.contains("L4-L5") && c.contains("BI-RADS 4"))
+        expect(CloudPrompts.system(.improve).contains("Usages de radiologie"))
         expect(CloudPrompts.system(.improve) == CloudPrompts.system(.improve, context: .none))
         expect(CloudPrompts.system(.generate(type: "IRM", subject: "", count: 1), context: ctx).contains("invente un contenu différent"))
     }
