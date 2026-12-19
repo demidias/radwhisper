@@ -46,6 +46,7 @@ public struct TextPipeline: Sendable {
         if p.commandesVocales { t = VoiceCommands.apply(t, pointAlone: p.pointSeul) }
         t = lexicon.apply(t)
         if p.orthographeMedicale { t = lexicon.speller.correct(t) }
+        if p.homophones { t = lexicon.homophones.correct(t) }
         t = VoiceCommands.render(t)
         return finalize(t, settings: settings)
     }

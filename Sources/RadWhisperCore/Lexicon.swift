@@ -28,6 +28,8 @@ public struct Lexicon: Sendable {
     public let protectedWords: Set<String>
     /// Orthographe médicale (dictionnaire de radiologie, chargé par l'app)
     public var speller = MedicalSpeller.empty
+    /// Correcteur d'homophones (et/est, a/à…) appris sur des comptes rendus bien écrits
+    public var homophones = HomophoneCorrector.empty
 
     public static let empty = Lexicon(vocabulary: [], replacements: [:], regex: [])
 

@@ -71,6 +71,19 @@ final class WorkshopModel: ObservableObject {
 
     // MARK: - Corpus
 
+    private var homophoneRefresh: Task<Void, Never>?
+
+    /// Le correcteur d'homophones apprend sur le corpus et les exemples
+    /// validés : mis à jour 2 s après la dernière modification.
+    private func scheduleHomophoneRefresh() {
+        homophoneRefresh?.cancel()
+        homophoneRefresh = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard !Task.isCancelled else { return }
+            self?.controller.refreshHomophones()
+        }
+    }
+
     func newReport() {
         let r = CorpusReport(titre: "Nouveau compte rendu", type: "Autre", texte: "")
         corpus.insert(r, at: 0)
@@ -92,6 +105,7 @@ final class WorkshopModel: ObservableObject {
 
     private func saveCorpus() {
         do { try store.saveCorpus(corpus) } catch { message = "Enregistrement impossible : \(error.localizedDescription)" }
+        scheduleHomophoneRefresh()
     }
 
     /// Import de fichiers texte, Word (.docx/.doc), RTF, ODT.
@@ -289,6 +303,7 @@ final class WorkshopModel: ObservableObject {
         do {
             try store.addSample(sample, audio: audio)
             samples.insert(sample, at: 0)
+            scheduleHomophoneRefresh()
         } catch {
             message = "Enregistrement impossible : \(error.localizedDescription)"
         }

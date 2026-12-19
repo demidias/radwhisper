@@ -134,9 +134,11 @@ public struct AppSettings: Codable, Sendable, Equatable {
         public var espacePonctuationHaute = "insecable"
         /// Corrige l'orthographe des termes médicaux (dictionnaire de radiologie)
         public var orthographeMedicale = true
+        /// Corrige les homophones d'après le contexte (et/est, a/à, ou/où…)
+        public var homophones = true
         public init() {}
         enum CodingKeys: String, CodingKey {
-            case orthographeMedicale = "orthographe_medicale"
+            case orthographeMedicale = "orthographe_medicale", homophones
             case commandesVocales = "commandes_vocales", ponctuationWhisper = "ponctuation_whisper"
             case pointSeul = "point_seul", supprimerHesitations = "supprimer_hesitations", majuscules
             case espacePonctuationHaute = "espace_ponctuation_haute"

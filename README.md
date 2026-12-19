@@ -140,6 +140,13 @@ Garde-fous : un mot connu du correcteur orthographique français de macOS n'est 
 
 Ajoutez vos propres termes dans **menu ▸ Orthographe médicale : dictionnaire personnel…** (`dictionnaire.txt`, un terme par ligne), puis **Recharger la configuration**. Le vocabulaire de `lexique.json` en fait aussi partie. Désactivation : `config.json ▸ postprocess.orthographe_medicale`.
 
+
+### Homophones (et/est, a/à…)
+Whisper confond des mots qui se prononcent pareil. RadWhisper choisit la bonne forme d'après les mots voisins : « Le foie **et** de taille normale » → « est », « nodule **a** contrôler » → « à », « le patient **à** bénéficié » → « a ».
+- Paires corrigées : et/est, a/à, ou/où, son/sont, on/ont, ces/ses, ce/se, la/là, peu/peut, et -é/-er (« à contrôler »).
+- Le correcteur apprend sur des phrases de radiologie fournies avec l'application (`Defaults/phrases-radiologie.txt`) **et sur vos comptes rendus et exemples validés de l'atelier** : plus votre corpus est riche, plus il est juste. Il se met à jour tout seul quand vous modifiez le corpus.
+- Prudent : il ne corrige que lorsque le contexte est nettement en faveur de l'autre forme ; dans le doute, le mot reste tel quel.
+- Local, instantané, aussi en dictée au fil de l'eau. **Menu ▸ Correction des homophones** pour l'activer ou le désactiver (comparez sur le banc d'essai), ou `"homophones": false` dans `config.json`.
 ### Profils par application
 Dans `config.json`, la section `"profils"` adapte le traitement à l'application au premier plan, désignée par son identifiant de bundle :
 ```json

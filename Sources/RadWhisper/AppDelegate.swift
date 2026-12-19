@@ -201,6 +201,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                           ? "Orthographe médicale (\(speller.count) termes) : dictionnaire personnel…"
                           : "Orthographe médicale désactivée (config.json) : dictionnaire personnel…",
                           #selector(openUserDictionary)))
+        let homo = item("Correction des homophones (et/est, a/à, ou/où…)", #selector(toggleHomophones))
+        homo.state = controller.homophonesEnabled && s.postprocess.homophones ? .on : .off
+        homo.isEnabled = s.postprocess.homophones
+        menu.addItem(homo)
         menu.addItem(item("Ouvrir le dossier de configuration", #selector(openConfig)))
         menu.addItem(item("Recharger la configuration", #selector(reload)))
 
@@ -354,6 +358,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     @objc private func selectModel(_ sender: NSMenuItem) {
         controller.selectModel(sender.representedObject as? String)
+    }
+
+    @objc private func toggleHomophones() {
+        controller.homophonesEnabled.toggle()
     }
 
     @objc private func openUserDictionary() {

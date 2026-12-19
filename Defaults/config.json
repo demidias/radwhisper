@@ -96,7 +96,11 @@
     "espace_ponctuation_haute": "insecable",
     // Corrige l'orthographe des termes médicaux mal écrits (accents, lettres doublées…)
     // d'après le dictionnaire de radiologie et votre dictionnaire.txt
-    "orthographe_medicale": true
+    "orthographe_medicale": true,
+    // Corrige les mots qui se prononcent pareil d'après le contexte
+    // (« le foie et de taille normale » → « est » ; a/à, ou/où, son/sont, -é/-er…),
+    // appris sur des phrases de radiologie et vos comptes rendus de l'atelier
+    "homophones": true
   },
 
   "llm": {

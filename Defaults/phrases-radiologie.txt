@@ -1,0 +1,217 @@
+# Phrases de référence du correcteur d'homophones (et/est, a/à, ou/où,
+# son/sont, on/ont, ces/ses, ce/se, la/là, peu/peut, -é/-er).
+# Une phrase bien écrite par ligne ; vos comptes rendus de l'atelier
+# s'y ajoutent automatiquement. Mis à jour avec l'application.
+
+# Échographie abdominale
+Le foie est de taille normale, d'échostructure homogène, sans lésion focale.
+Le foie est de taille normale et de contours réguliers.
+Le foie est augmenté de taille, hyperéchogène, en rapport avec une stéatose.
+Le foie est discrètement hyperéchogène et homogène.
+Le foie est d'échostructure hétérogène et de contours bosselés.
+Le foie et la rate sont de taille normale.
+La vésicule biliaire est alithiasique, à paroi fine.
+La vésicule biliaire est distendue, à paroi épaissie, et contient de multiples calculs.
+La vésicule est lithiasique, sans signe de cholécystite.
+Les voies biliaires intra et extra-hépatiques ne sont pas dilatées.
+La voie biliaire principale est fine et mesure 4 mm.
+La voie biliaire principale est dilatée à 9 mm.
+Le pancréas est d'aspect normal dans sa portion visible.
+Le pancréas est partiellement masqué par les gaz digestifs.
+La rate est homogène et de taille normale.
+La rate est augmentée de taille et mesure 14 cm.
+Les reins sont de taille normale et de morphologie normale, sans dilatation des cavités pyélocalicielles.
+Le rein droit est de taille normale et le rein gauche est de taille normale.
+Le rein droit mesure 11 cm et le rein gauche mesure 11,5 cm.
+Le rein gauche est le siège d'un kyste simple de 15 mm.
+Il existe une dilatation des cavités pyélocalicielles à droite.
+Absence de dilatation des cavités pyélocalicielles à droite et à gauche.
+La vessie est en réplétion, à paroi fine, sans lésion endoluminale.
+La vessie est vide et ne peut pas être analysée.
+La prostate est de taille normale et mesure 25 cc.
+L'aorte abdominale est de calibre normal.
+L'aorte est de calibre normal, sans anévrisme.
+Pas d'épanchement intrapéritonéal.
+Pas d'adénopathie ni d'épanchement.
+Il n'y a pas d'épanchement intrapéritonéal ni d'adénopathie.
+L'examen est peu contributif en raison de l'obésité du patient.
+L'examen est peu performant du fait des gaz digestifs.
+La lésion est peu vascularisée au doppler.
+La lésion est hypoéchogène et mal limitée.
+La lésion est bien limitée, anéchogène, avec un renforcement postérieur.
+On note un nodule hépatique du segment IV.
+On note une lame d'épanchement dans le cul-de-sac de Douglas.
+On ne retrouve pas de lésion focale.
+On ne met pas en évidence de dilatation des voies biliaires.
+
+# Scanner thoraco-abdomino-pelvien
+Les poumons sont normalement ventilés.
+Le parenchyme pulmonaire est normal.
+Il n'y a pas de nodule pulmonaire suspect.
+Il n'y a pas de condensation parenchymateuse ni d'épanchement pleural.
+Pas d'épanchement pleural ni péricardique.
+Le médiastin est de morphologie normale, sans adénopathie.
+Les cavités cardiaques sont de taille normale.
+Le tronc de l'artère pulmonaire est de calibre normal.
+Absence d'embolie pulmonaire jusqu'en segmentaire.
+Il existe une embolie pulmonaire bilatérale.
+Il existe un nodule pulmonaire du lobe supérieur droit de 6 mm, à contrôler.
+Ce nodule est à contrôler dans un an.
+Ce nodule est stable par rapport à l'examen précédent.
+Ce nodule a augmenté de taille par rapport à l'examen précédent.
+Ces nodules sont stables.
+Ces adénopathies sont d'allure inflammatoire.
+Ces lésions sont en faveur de métastases.
+Ces anomalies sont à corréler aux données cliniques.
+Ces éléments sont à confronter aux données biologiques.
+L'opacité est à surveiller.
+Il est proposé un contrôle scanographique à trois mois.
+Un contrôle est proposé à six mois.
+Il a été réalisé une acquisition sans puis avec injection de produit de contraste.
+L'examen a été réalisé sans injection de produit de contraste.
+L'examen a été réalisé après injection de produit de contraste iodé.
+L'examen a été comparé au scanner précédent.
+Le patient a bénéficié d'une cholécystectomie.
+La patiente a bénéficié d'une mastectomie gauche.
+Le patient a été opéré d'une hernie inguinale droite.
+La patiente a des antécédents de néoplasie mammaire.
+Le patient a présenté une douleur thoracique.
+Il y a une infiltration de la graisse péri-rénale.
+Il y a un épaississement pariétal du côlon sigmoïde.
+Il n'y a pas d'argument pour une perforation.
+Il n'y a pas de pneumopéritoine.
+L'appendice est de calibre normal, sans infiltration de la graisse.
+L'appendice est augmenté de calibre et mesure 10 mm.
+Les anses grêles sont de calibre normal.
+Le cadre colique est sans particularité.
+Les structures osseuses sont sans particularité.
+Les structures osseuses ne présentent pas de lésion suspecte.
+Le rachis est le siège de remaniements dégénératifs.
+Le rachis est d'alignement normal.
+
+# IRM et neuroradiologie
+Le parenchyme cérébral est d'intensité de signal normale.
+Le système ventriculaire est de taille normale et en position médiane.
+Les ventricules sont de taille normale.
+Les sillons corticaux sont de taille normale pour l'âge.
+Il n'y a pas d'anomalie de signal de la substance blanche.
+Il existe quelques hypersignaux de la substance blanche en séquence FLAIR.
+Ces hypersignaux sont peu nombreux et non spécifiques.
+Il n'y a pas de prise de contraste pathologique.
+Il n'y a pas de saignement intracrânien.
+Il n'y a pas d'effet de masse ni de déviation de la ligne médiane.
+La ligne médiane est en place.
+Les structures de la ligne médiane sont en place.
+La lésion est en hypersignal T2 et en hyposignal T1.
+La lésion se rehausse après injection de gadolinium.
+La lésion ne se rehausse pas après injection.
+La lésion se situe dans le lobe frontal droit.
+La lésion se prolonge vers le canal rachidien.
+Le kyste se développe aux dépens de l'ovaire droit.
+Le ligament croisé antérieur est continu et d'aspect normal.
+Le ligament croisé antérieur est rompu.
+Le ménisque médial est le siège d'une fissure horizontale de sa corne postérieure.
+Le ménisque latéral est normal.
+Le cartilage est d'épaisseur normale.
+La coiffe des rotateurs est intacte.
+Le tendon supra-épineux est le siège d'une fissure partielle.
+Le tendon est épaissi et hétérogène.
+Il existe un épanchement intra-articulaire de faible abondance.
+Il existe une discopathie L4-L5 avec un débord discal postérieur.
+Le disque L5-S1 est pincé et déshydraté.
+Le canal rachidien est de dimensions normales.
+Le canal rachidien est rétréci à l'étage L4-L5.
+La moelle est d'intensité de signal normale.
+Le cône médullaire se termine en regard de L1.
+
+# Radiographie, sénologie, divers
+Le cliché thoracique est de bonne qualité.
+Les culs-de-sac pleuraux sont libres.
+La silhouette cardiaque est de taille normale.
+Il n'y a pas de foyer de condensation ni d'épanchement.
+Il n'y a pas de fracture visible.
+Il existe une fracture non déplacée de la diaphyse radiale.
+Le trait de fracture est à peine visible.
+La fracture est peu déplacée.
+L'interligne articulaire est conservé.
+L'interligne est pincé en dedans.
+Les seins sont de densité de type B.
+Il n'y a pas de foyer de microcalcifications suspectes.
+Il existe une masse du quadrant supéro-externe du sein droit.
+Cette masse est hypoéchogène, ovale, à grand axe parallèle à la peau.
+Classification ACR 2 à droite et à gauche.
+Classification BI-RADS 4 à droite, une biopsie est proposée.
+Le doppler est normal à droite et à gauche.
+L'axe veineux est perméable et compressible.
+Il n'y a pas de thrombose veineuse profonde à droite ni à gauche.
+La thyroïde est de taille normale et d'échostructure homogène.
+Le lobe droit est le siège d'un nodule de 12 mm.
+Ce nodule est classé EU-TIRADS 3.
+L'utérus est de taille normale, antéversé.
+L'endomètre est fin et mesure 4 mm.
+Les ovaires sont de taille normale.
+L'ovaire droit est le siège d'un follicule.
+Le testicule droit est de taille normale et d'échostructure homogène.
+
+# Conclusions
+Examen sans particularité.
+Examen dans les limites de la normale.
+Pas d'anomalie décelable.
+Absence d'anomalie significative.
+Aspect en faveur d'une stéatose hépatique.
+Aspect compatible avec une cholécystite aiguë lithiasique.
+Ces images sont à confronter au contexte clinique.
+Contrôle à prévoir dans six mois.
+Lésion à caractériser par une IRM.
+Nodule à contrôler par un scanner dans un an.
+Lésion peu suspecte, à surveiller.
+Il est conseillé de réaliser une IRM complémentaire.
+Il est recommandé de compléter par une IRM.
+Pas de signe de gravité.
+Où se situe la lésion par rapport à la capsule ?
+La lésion est située à 3 cm de la capsule, là où le parenchyme est le plus épais.
+Le patient ne peut pas tenir l'apnée.
+Le patient peut reprendre son traitement.
+Le patient a repris son traitement.
+Les reins ont une taille normale.
+Les reins ont un aspect normal.
+Les adénopathies ont régressé.
+Les lésions ont diminué de taille.
+Les nodules ont disparu.
+Le foie a une taille normale.
+Le foie a un aspect normal.
+Le rein a un aspect normal.
+La rate a une taille normale.
+Le nodule a une taille de 8 mm.
+L'artère a un calibre normal.
+
+# Attributs fréquents après « est »
+Le foie est homogène.
+Le foie est normal.
+Le parenchyme est homogène.
+La rate est normale.
+Le pancréas est homogène.
+Le pancréas est normal.
+L'endomètre est régulier.
+Le contour est régulier.
+Le tendon est normal.
+Le parenchyme rénal est d'épaisseur normale.
+Le rein droit est normal.
+Le rein gauche est normal.
+La paroi est épaissie.
+Le cæcum est distendu.
+Le côlon est distendu.
+L'uretère droit est dilaté.
+L'uretère gauche est fin.
+Le canal de Wirsung est fin.
+Le canal de Wirsung est dilaté.
+L'ensemble est stable.
+L'aspect est rassurant.
+Le reste de l'examen est normal.
+Le reste de l'examen est sans particularité.
+La prostate et les vésicules séminales sont normales.
+Le pancréas et la rate sont normaux.
+L'utérus et les ovaires sont normaux.
+Le foie, la rate et le pancréas sont normaux.
+Les reins, la vessie et la prostate sont sans particularité.
+L'examen a été réalisé à jeun.

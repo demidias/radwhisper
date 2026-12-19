@@ -67,6 +67,9 @@ func runAll() {
     run("Targeted.motsRates") { TargetedTests().motsRates() }
     run("Targeted.classement") { TargetedTests().classement() }
     run("Targeted.syntheseStockage") { try TargetedTests().syntheseStockage() }
+    run("Homophones.corrige") { HomophoneTests().corrige() }
+    run("Homophones.neTouchePasAuTexteCorrect") { HomophoneTests().neTouchePasAuTexteCorrect() }
+    run("Homophones.dansLaChaine") { HomophoneTests().dansLaChaine() }
     run("Stream.coupureALaPause") { try StreamTests().coupureALaPause() }
     run("Stream.pasDeCoupureSansPauseLongue") { StreamTests().pasDeCoupureSansPauseLongue() }
     run("Stream.coupureForcee") { try StreamTests().coupureForcee() }

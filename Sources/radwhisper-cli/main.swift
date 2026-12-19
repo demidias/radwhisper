@@ -56,6 +56,9 @@ func loadContext() -> Context {
     if let t = try? String(contentsOf: repo.appendingPathComponent("dictionnaire-radiologie.txt"), encoding: .utf8) {
         lexicon.speller = MedicalSpeller(terms: MedicalSpeller.parse(t) + lexicon.terms)
     }
+    if let t = try? String(contentsOf: repo.appendingPathComponent("phrases-radiologie.txt"), encoding: .utf8) {
+        lexicon.homophones = HomophoneCorrector(texts: HomophoneCorrector.parse(t))
+    }
     return Context(settings: settings, lexicon: lexicon,
                    macros: MacroLibrary.load(directory: repo.appendingPathComponent("macros")))
     #endif

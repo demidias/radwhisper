@@ -215,6 +215,20 @@ final class DictationController {
         if next != activeModel || state != .ready { loadModel() }
     }
 
+    /// Réapprend le correcteur d'homophones (corpus ou exemples modifiés).
+    func refreshHomophones() {
+        config.lexicon.homophones = ConfigStore.loadHomophones()
+    }
+
+    var homophonesEnabled: Bool {
+        get { !UserDefaults.standard.bool(forKey: ConfigStore.homophonesDisabledKey) }
+        set {
+            UserDefaults.standard.set(!newValue, forKey: ConfigStore.homophonesDisabledKey)
+            refreshHomophones()
+            hud.show(.info, newValue ? "Correction des homophones activée" : "Correction des homophones désactivée", autoHide: 2)
+        }
+    }
+
     func reloadConfig() {
         let oldModel = settings.stt.modele
         let oldCompute = currentCompute

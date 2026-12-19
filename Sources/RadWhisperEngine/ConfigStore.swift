@@ -31,7 +31,7 @@ public enum AppPaths {
 /// Configuration utilisateur : config.json, lexique.json, macros/.
 public struct LoadedConfig: Sendable {
     public let settings: AppSettings
-    public let lexicon: Lexicon
+    public var lexicon: Lexicon
     public let macros: MacroLibrary
     public let warnings: [String]
 }
@@ -78,6 +78,24 @@ public enum ConfigStore {
         return speller
     }
 
+    /// Correcteur d'homophones : phrases de référence (fournies avec l'app)
+    /// et textes validés de l'atelier (comptes rendus, exemples). Vide si
+    /// désactivé depuis le menu.
+    public static let homophonesDisabledKey = "homophones.desactive"
+
+    public static func loadHomophones() -> HomophoneCorrector {
+        if UserDefaults.standard.bool(forKey: homophonesDisabledKey) { return .empty }
+        var texts: [String] = []
+        if let src = AppPaths.defaultsDirectory,
+           let t = try? String(contentsOf: src.appendingPathComponent("phrases-radiologie.txt"), encoding: .utf8) {
+            texts += HomophoneCorrector.parse(t)
+        }
+        let store = TrainingStore(root: trainingDirectory)
+        texts += store.loadCorpus().map(\.texte)
+        texts += store.samples().map(\.texteEcrit)
+        return HomophoneCorrector(texts: texts)
+    }
+
     public static func load() -> LoadedConfig {
         installDefaultsIfNeeded()
         var warnings: [String] = []
@@ -93,6 +111,7 @@ public enum ConfigStore {
         }
 
         lexicon.speller = loadSpeller(lexicon: lexicon)
+        lexicon.homophones = loadHomophones()
 
         let macros = MacroLibrary.load(directory: macrosDirectory)
         return LoadedConfig(settings: settings, lexicon: lexicon, macros: macros, warnings: warnings)
