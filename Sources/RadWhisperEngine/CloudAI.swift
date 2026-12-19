@@ -30,36 +30,107 @@ public enum CloudAIError: LocalizedError {
 /// Clé API rangée dans le Trousseau macOS (jamais dans config.json).
 /// Repli : variable d'environnement ANTHROPIC_API_KEY (outil en ligne de commande).
 ///
-/// L'app est signée « ad hoc » : sa signature change à chaque version, et un
-/// élément du trousseau réservé à « l'app qui l'a créé » déclencherait une
-/// demande de mot de passe à chaque mise à jour. Cette demande bloquerait le
-/// fil principal, donc aussi l'interception du clavier (raccourci de dictée) :
-/// plus aucune touche ne passerait. D'où :
-/// - lecture sans aucune interface (jamais de demande) ;
-/// - élément enregistré avec un accès sans confirmation, sous un nouveau nom de
-///   compte (l'ancien élément, s'il existe, est simplement ignoré).
+/// L'app est signée « ad hoc » : sa signature change à chaque version. Un
+/// élément du trousseau dont la liste d'applications de confiance est vide
+/// (ce que faisait la version précédente) exige une confirmation à CHAQUE
+/// lecture, donc à chaque correction par l'IA externe. D'où :
+/// - élément enregistré avec une liste de contrôle « toute application »
+///   (lecture sans confirmation, y compris par les versions suivantes) ;
+/// - clé gardée en mémoire après la première lecture : le trousseau n'est
+///   consulté qu'une fois par lancement ;
+/// - l'ancien élément (« anthropic-v2 ») est lu une dernière fois, recopié
+///   dans le nouveau puis supprimé : au pire une seule demande, une seule fois.
 public enum APIKeyStore {
     private static let service = "fr.radwhisper.ia-externe"
-    private static let account = "anthropic-v2"
+    private static let account = "anthropic-v3"
+    private static let legacyAccount = "anthropic-v2"
     private static let label = "RadWhisper — clé API IA externe"
 
-    private static var baseQuery: [String: Any] {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var cached: String?
+
+    private static func query(_ acct: String) -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
+            kSecAttrAccount as String: acct,
         ]
     }
 
-    public static func load() -> String? {
-        var query = baseQuery
-        query[kSecReturnData as String] = true
-        query[kSecMatchLimit as String] = kSecMatchLimitOne
-        // Jamais de fenêtre de mot de passe : en cas de refus, on considère la clé absente
-        query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+    private static func read(_ acct: String) -> String? {
+        var q = query(acct)
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        q[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
         var item: CFTypeRef?
-        if SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
-           let d = item as? Data, let k = String(data: d, encoding: .utf8), !k.isEmpty {
+        guard SecItemCopyMatching(q as CFDictionary, &item) == errSecSuccess,
+              let d = item as? Data, let k = String(data: d, encoding: .utf8) else { return nil }
+        let t = k.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? nil : t
+    }
+
+    private static func exists(_ acct: String) -> Bool {
+        var q = query(acct)
+        q[kSecReturnAttributes as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        q[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+        var item: CFTypeRef?
+        let st = SecItemCopyMatching(q as CFDictionary, &item)
+        return st == errSecSuccess || st == errSecInteractionNotAllowed
+    }
+
+    private static func remove(_ acct: String) {
+        var q = query(acct)
+        q[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+        SecItemDelete(q as CFDictionary)
+    }
+
+    /// Accès « toute application, sans confirmation » pour la lecture.
+    /// (Une liste vide signifierait au contraire « aucune » : confirmation
+    /// à chaque lecture ; nil dans SecAccessCreate = l'app courante seulement,
+    /// donc à nouveau une demande après chaque mise à jour.)
+    private static func openAccess() -> SecAccess? {
+        var access: SecAccess?
+        guard SecAccessCreate(label as CFString, [] as CFArray, &access) == errSecSuccess,
+              let access else { return nil }
+        let tags: [CFString] = [kSecACLAuthorizationDecrypt, kSecACLAuthorizationAny]
+        for tag in tags {
+            guard let list = SecAccessCopyMatchingACLList(access, tag) as? [SecACL] else { continue }
+            for acl in list {
+                var apps: CFArray?
+                var desc: CFString?
+                var prompt = SecKeychainPromptSelector()
+                _ = SecACLCopyContents(acl, &apps, &desc, &prompt)
+                let d: CFString = desc ?? (label as CFString)
+                _ = SecACLSetContents(acl, nil, d, SecKeychainPromptSelector())
+            }
+        }
+        return access
+    }
+
+    private static func store(_ key: String, account acct: String) -> Bool {
+        remove(acct)
+        var attrs = query(acct)
+        attrs[kSecAttrLabel as String] = label
+        attrs[kSecValueData as String] = Data(key.utf8)
+        if let access = openAccess() {
+            attrs[kSecAttrAccess as String] = access
+        }
+        return SecItemAdd(attrs as CFDictionary, nil) == errSecSuccess
+    }
+
+    public static func load() -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        if let cached { return cached }
+        if let k = read(account) {
+            cached = k
+            return k
+        }
+        // Migration de l'ancien élément (liste de confiance vide)
+        if let k = read(legacyAccount) {
+            if store(k, account: account) { remove(legacyAccount) }
+            cached = k
             return k
         }
         if let env = ProcessInfo.processInfo.environment["ANTHROPIC_API_KEY"], !env.isEmpty { return env }
@@ -68,13 +139,10 @@ public enum APIKeyStore {
 
     /// Présence de la clé, sans lire son contenu (aucune demande d'autorisation).
     public static var isConfigured: Bool {
-        var query = baseQuery
-        query[kSecReturnAttributes as String] = true
-        query[kSecMatchLimit as String] = kSecMatchLimitOne
-        query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
-        var item: CFTypeRef?
-        let st = SecItemCopyMatching(query as CFDictionary, &item)
-        if st == errSecSuccess || st == errSecInteractionNotAllowed { return true }
+        lock.lock()
+        let hasCache = cached != nil
+        lock.unlock()
+        if hasCache || exists(account) || exists(legacyAccount) { return true }
         return !(ProcessInfo.processInfo.environment["ANTHROPIC_API_KEY"] ?? "").isEmpty
     }
 
@@ -82,23 +150,20 @@ public enum APIKeyStore {
     public static func save(_ key: String) -> Bool {
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
-        delete()
-        var attrs = baseQuery
-        attrs[kSecAttrLabel as String] = label
-        attrs[kSecValueData as String] = Data(trimmed.utf8)
-        // Liste d'applications de confiance vide : lecture sans confirmation,
-        // y compris par les versions suivantes de RadWhisper.
-        var access: SecAccess?
-        if SecAccessCreate(label as CFString, [] as CFArray, &access) == errSecSuccess, let access {
-            attrs[kSecAttrAccess as String] = access
-        }
-        return SecItemAdd(attrs as CFDictionary, nil) == errSecSuccess
+        lock.lock()
+        defer { lock.unlock() }
+        remove(legacyAccount)
+        let ok = store(trimmed, account: account)
+        cached = ok ? trimmed : nil
+        return ok
     }
 
     public static func delete() {
-        var q = baseQuery
-        q[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
-        SecItemDelete(q as CFDictionary)
+        lock.lock()
+        defer { lock.unlock() }
+        cached = nil
+        remove(account)
+        remove(legacyAccount)
     }
 }
 
