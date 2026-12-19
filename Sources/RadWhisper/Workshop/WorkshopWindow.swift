@@ -14,6 +14,13 @@ final class WorkshopWindowController: NSObject, NSWindowDelegate {
         self.controller = controller
     }
 
+    /// Compte rendu corrigé sélectionné dans un autre logiciel : ouvre
+    /// l'atelier et cherche les dictées correspondantes.
+    func importCorrected(_ text: String) {
+        show(tab: .dictation)
+        model?.importCorrected([text])
+    }
+
     /// Arrête un entraînement en cours (à la fermeture de l'application).
     func shutdown() { model?.training.cancel() }
 

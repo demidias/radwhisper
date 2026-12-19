@@ -263,7 +263,8 @@ struct DictationTab: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Dictez comme d'habitude, corrigez le texte, puis validez : l'exemple servira à l'entraînement, et vos corrections récurrentes peuvent rejoindre le lexique immédiatement.")
+            CorrectedImportBox(model: model)
+            Text("Ou ici : dictez comme d'habitude, corrigez le texte, puis validez. L'exemple servira à l'entraînement, et vos corrections récurrentes peuvent rejoindre le lexique immédiatement.")
                 .foregroundStyle(.secondary)
             RecordControls(model: model, spaceShortcut: false)
             TextEditor(text: $model.editedText)
@@ -296,6 +297,92 @@ struct DictationTab: View {
                     }
                 }
             }
+        }
+    }
+}
+
+/// Comptes rendus dictés avec RadWhisper puis corrigés dans un autre logiciel.
+struct CorrectedImportBox: View {
+    @ObservedObject var model: WorkshopModel
+
+    static func criticalText(_ errors: [CriticalErrors.Erreur]) -> String {
+        let parts: [String] = errors.map { e in
+            let from = e.obtenu.isEmpty ? "∅" : e.obtenu
+            let to = e.attendu.isEmpty ? "∅" : e.attendu
+            return "« \(from) » → « \(to) » (\(e.categorie.label))"
+        }
+        return "À vérifier : " + parts.joined(separator: ", ")
+            + " — erreur de reconnaissance, ou changement d'avis ? Réécoutez avant de cocher."
+    }
+
+    var body: some View {
+        GroupBox("Comptes rendus corrigés dans un autre logiciel (Word, RIS…)") {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Toggle("Garder l'audio de mes dictées", isOn: $model.keepDictations)
+                    Stepper("\(model.keepDictationDays) jour(s)", value: $model.keepDictationDays, in: 1...30)
+                        .disabled(!model.keepDictations)
+                        .fixedSize()
+                    Spacer()
+                    if !model.archivedDictations.isEmpty {
+                        Text("\(model.archivedDictations.count) dictée(s) gardée(s)").font(.caption).foregroundStyle(.secondary)
+                        Button("Supprimer") { model.deleteArchivedDictations() }.font(.caption)
+                    }
+                }
+                Text(model.keepDictations
+                     ? "Dictez et corrigez vos comptes rendus où vous voulez. Ensuite, sélectionnez le compte rendu corrigé puis menu ▸ « Ajouter le compte rendu corrigé sélectionné à l'entraînement », ou importez-le ici : chaque phrase dictée est associée au texte que vous avez validé. L'audio reste sur ce Mac et est effacé après \(model.keepDictationDays) jour(s) ou dès l'import."
+                     : "Activez pour que vos dictées de tous les jours servent à l'entraînement : l'audio de chaque dictée est gardé quelques jours sur ce Mac, puis associé au compte rendu une fois corrigé.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Button("Importer depuis le presse-papiers") { model.importCorrectedFromClipboard() }
+                    Button("Importer des fichiers…") { model.importCorrectedFiles() }
+                    if model.importRunning { ProgressView().controlSize(.small) }
+                    Text(model.importStatus).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }
+                .disabled(model.importRunning)
+                if !model.importProposals.isEmpty {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(model.importProposals) { p in
+                                HStack(alignment: .top, spacing: 8) {
+                                    Toggle("", isOn: Binding(get: { p.include }, set: { model.setProposal(p.id, include: $0) }))
+                                        .labelsHidden()
+                                    Button { model.playProposal(p) } label: { Image(systemName: "play.fill") }
+                                        .buttonStyle(.borderless)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("Corrigé : \(p.corrected)").font(.callout)
+                                        if !p.identical {
+                                            Text("Dicté : \(p.heard)").font(.caption).foregroundStyle(.secondary)
+                                        }
+                                        if !p.critical.isEmpty {
+                                            Text(Self.criticalText(p.critical))
+                                                .font(.caption).foregroundStyle(.orange)
+                                        } else if p.similarity < 0.75 {
+                                            Text("Texte très remanié : cochez seulement si l'audio correspond au texte corrigé.")
+                                                .font(.caption).foregroundStyle(.orange)
+                                        }
+                                    }
+                                    Spacer()
+                                    Text(String(format: "%.0f s", p.seconds)).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(maxHeight: 220)
+                    HStack {
+                        Toggle("Ajouter aussi le compte rendu au corpus", isOn: $model.importAddToCorpus)
+                        Spacer()
+                        Button("Abandonner") { model.cancelImport() }
+                        Button("Ajouter \(model.importProposals.filter(\.include).count) exemple(s)") {
+                            model.acceptImport(addToCorpus: model.importAddToCorpus)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!model.importProposals.contains(where: \.include))
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }

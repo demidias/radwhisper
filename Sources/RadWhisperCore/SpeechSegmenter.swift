@@ -121,3 +121,30 @@ public struct SpeechSegmenter: Sendable {
         return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 }
+
+extension SpeechSegmenter {
+    /// Découpe un long enregistrement en morceaux de `minSeconds` à
+    /// `maxSeconds`, coupés aux pauses (entraînement : 30 s au plus).
+    /// Le segmenteur doit avoir `maxSeconds` ≤ celui demandé ici.
+    public func split(_ audio: [Float], minSeconds: Double = 8, maxSeconds: Double = 25) -> [Range<Int>] {
+        let minLen = Int(minSeconds * 16_000), maxLen = Int(maxSeconds * 16_000)
+        guard audio.count > maxLen else { return audio.isEmpty ? [] : [0..<audio.count] }
+        var out: [Range<Int>] = []
+        var groupStart = 0, pos = 0
+        while pos < audio.count {
+            let cut = nextCut(audio[pos...]).map { max(1, $0) }
+            let next = cut.map { pos + $0 } ?? audio.count
+            if next - groupStart > maxLen && pos > groupStart {
+                // Le morceau suivant ferait dépasser : on ferme le groupe avant lui
+                out.append(groupStart..<pos)
+                groupStart = pos
+            }
+            pos = next
+            if pos - groupStart >= minLen || pos >= audio.count {
+                out.append(groupStart..<pos)
+                groupStart = pos
+            }
+        }
+        return out
+    }
+}

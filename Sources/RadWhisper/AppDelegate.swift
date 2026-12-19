@@ -193,6 +193,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
 
         menu.addItem(item("Atelier d'entraînement…", #selector(openWorkshop)))
+        menu.addItem(item(controller.keepDictations
+                          ? "Ajouter le compte rendu corrigé sélectionné à l'entraînement"
+                          : "Comptes rendus corrigés ailleurs : garder mes dictées…",
+                          #selector(addSelectionToTraining)))
         menu.addItem(item("Vitesse : \(controller.speedOverride == nil ? "réglage par défaut" : "réglage optimisé") — optimiser…",
                           #selector(openTraining)))
         menu.addItem(.separator())
@@ -358,6 +362,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     @objc private func selectModel(_ sender: NSMenuItem) {
         controller.selectModel(sender.representedObject as? String)
+    }
+
+    @objc private func addSelectionToTraining() {
+        guard controller.keepDictations else {
+            workshop.show(tab: .dictation)
+            return
+        }
+        Task { @MainActor in
+            guard let text = await controller.selectedTextInFrontApp() else {
+                let a = NSAlert()
+                a.messageText = "Sélectionnez d'abord le compte rendu corrigé"
+                a.informativeText = "Dans votre traitement de texte ou votre logiciel de compte rendu, sélectionnez le texte (Cmd+A), puis choisissez à nouveau ce menu."
+                a.runModal()
+                return
+            }
+            workshop.importCorrected(text)
+        }
     }
 
     @objc private func toggleHomophones() {

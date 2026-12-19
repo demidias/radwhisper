@@ -70,6 +70,9 @@ func runAll() {
     run("Homophones.corrige") { HomophoneTests().corrige() }
     run("Homophones.neTouchePasAuTexteCorrect") { HomophoneTests().neTouchePasAuTexteCorrect() }
     run("Homophones.dansLaChaine") { HomophoneTests().dansLaChaine() }
+    run("Import.retrouveLePassage") { ImportTests().retrouveLePassage() }
+    run("Import.archive") { try ImportTests().archive() }
+    run("Import.decoupeLongEnregistrement") { ImportTests().decoupeLongEnregistrement() }
     run("Stream.coupureALaPause") { try StreamTests().coupureALaPause() }
     run("Stream.pasDeCoupureSansPauseLongue") { StreamTests().pasDeCoupureSansPauseLongue() }
     run("Stream.coupureForcee") { try StreamTests().coupureForcee() }

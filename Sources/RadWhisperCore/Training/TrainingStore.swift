@@ -118,6 +118,8 @@ public struct BenchResult: Codable, Identifiable, Equatable, Sendable {
 ///       mots-difficiles.json        mots ratés lors de la dernière mesure
 ///       synthese/<clé>.wav|.json    passages lus par une voix du Mac
 ///       amorce.txt                  amorce de dictée donnée à l'entraînement
+///       dictees/<id>.wav|.json      dictées gardées quelques jours (comptes
+///                                   rendus corrigés dans un autre logiciel)
 ///
 /// Le dossier est exclu des sauvegardes Time Machine (données de santé).
 public final class TrainingStore: @unchecked Sendable {
@@ -326,6 +328,44 @@ public final class TrainingStore: @unchecked Sendable {
         for f in files where !keys.contains(f.deletingPathExtension().lastPathComponent) {
             try? fm.removeItem(at: f)
         }
+    }
+
+    // MARK: Dictées gardées (comptes rendus corrigés ailleurs)
+
+    public var dictationsDirectory: URL { root.appendingPathComponent("dictees", isDirectory: true) }
+
+    public func archiveDictation(_ d: ArchivedDictation, audio: [Float]) throws {
+        lock.lock(); defer { lock.unlock() }
+        try fm.createDirectory(at: dictationsDirectory, withIntermediateDirectories: true)
+        try WAVFile.encode(audio).write(to: dictationsDirectory.appendingPathComponent("\(d.id.uuidString).wav"), options: .atomic)
+        try Self.encoder.encode(d).write(to: dictationsDirectory.appendingPathComponent("\(d.id.uuidString).json"), options: .atomic)
+    }
+
+    /// Dictées gardées, de la plus récente à la plus ancienne.
+    public func archivedDictations() -> [ArchivedDictation] {
+        lock.lock(); defer { lock.unlock() }
+        let files = (try? fm.contentsOfDirectory(at: dictationsDirectory, includingPropertiesForKeys: nil)) ?? []
+        return files.filter { $0.pathExtension == "json" }
+            .compactMap { try? Self.decoder.decode(ArchivedDictation.self, from: Data(contentsOf: $0)) }
+            .filter { fm.fileExists(atPath: dictationsDirectory.appendingPathComponent("\($0.id.uuidString).wav").path) }
+            .sorted { $0.date > $1.date }
+    }
+
+    public func archivedAudio(_ id: UUID) -> [Float]? {
+        guard let d = try? Data(contentsOf: dictationsDirectory.appendingPathComponent("\(id.uuidString).wav")) else { return nil }
+        return WAVFile.decode(d)
+    }
+
+    public func deleteArchivedDictation(_ id: UUID) {
+        lock.lock(); defer { lock.unlock() }
+        try? fm.removeItem(at: dictationsDirectory.appendingPathComponent("\(id.uuidString).wav"))
+        try? fm.removeItem(at: dictationsDirectory.appendingPathComponent("\(id.uuidString).json"))
+    }
+
+    /// Supprime les dictées gardées plus anciennes que `days` jours (toutes si 0).
+    public func purgeArchivedDictations(olderThanDays days: Int, now: Date = Date()) {
+        let limit = now.addingTimeInterval(-Double(max(0, days)) * 86_400)
+        for d in archivedDictations() where days <= 0 || d.date < limit { deleteArchivedDictation(d.id) }
     }
 
     public func deleteAllSamples() {

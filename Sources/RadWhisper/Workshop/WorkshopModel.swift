@@ -43,6 +43,20 @@ final class WorkshopModel: ObservableObject {
     @Published var heardWER: Double?
     private var lastTake: DictationController.WorkshopTake?
 
+    // Comptes rendus corrigés dans un autre logiciel (WorkshopImport.swift)
+    @Published var archivedDictations: [ArchivedDictation] = []
+    @Published var importRunning = false
+    @Published var importStatus = ""
+    @Published var importProposals: [ImportProposal] = []
+    var importTexts: [String] = []
+    @Published var importAddToCorpus = true
+    @Published var keepDictations: Bool {
+        didSet { controller.keepDictations = keepDictations; refreshArchive() }
+    }
+    @Published var keepDictationDays: Int {
+        didSet { controller.keepDictationDays = keepDictationDays }
+    }
+
     // Dictée corrigée
     @Published var editedText = ""
     @Published var proposedText = ""
@@ -56,6 +70,8 @@ final class WorkshopModel: ObservableObject {
         store = TrainingStore(root: ConfigStore.trainingDirectory)
         dictatePunctuation = UserDefaults.standard.object(forKey: "atelier.dictePonctuation") as? Bool ?? true
         useSynthetic = UserDefaults.standard.object(forKey: "atelier.synthese") as? Bool ?? true
+        keepDictations = controller.keepDictations
+        keepDictationDays = controller.keepDictationDays
         reload()
     }
 
@@ -64,6 +80,7 @@ final class WorkshopModel: ObservableObject {
         samples = store.samples()
         benchResults = store.loadBenchResults()
         weakWords = store.loadWeakWords()
+        archivedDictations = store.archivedDictations()
         if selectedReportID == nil { selectedReportID = corpus.first?.id }
     }
 
@@ -103,7 +120,7 @@ final class WorkshopModel: ObservableObject {
         saveCorpus()
     }
 
-    private func saveCorpus() {
+    func saveCorpus() {
         do { try store.saveCorpus(corpus) } catch { message = "Enregistrement impossible : \(error.localizedDescription)" }
         scheduleHomophoneRefresh()
     }
@@ -299,7 +316,7 @@ final class WorkshopModel: ObservableObject {
         play(data: WAVFile.encode(take.audio))
     }
 
-    private func save(_ sample: TrainingSample, audio: [Float]) {
+    func save(_ sample: TrainingSample, audio: [Float]) {
         do {
             try store.addSample(sample, audio: audio)
             samples.insert(sample, at: 0)
@@ -328,7 +345,7 @@ final class WorkshopModel: ObservableObject {
         player?.play()
     }
 
-    private func play(data: Data) {
+    func play(data: Data) {
         stopPlayback()
         player = try? AVAudioPlayer(data: data)
         player?.play()
@@ -654,7 +671,7 @@ final class WorkshopModel: ObservableObject {
     @Published private(set) var preparingAudio = false
     @Published private(set) var preparingProgress: Double = 0
 
-    private var cleanupOptions: AudioCleanup.Options {
+    var cleanupOptions: AudioCleanup.Options {
         controller.audioSettings.cleanupOptions(strength: controller.noiseReduction.rawValue)
     }
 

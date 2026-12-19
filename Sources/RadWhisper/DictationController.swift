@@ -361,7 +361,8 @@ final class DictationController {
         hud.show(.transcribing, "Transcription…")
         let target = targetApp
         let releasedAt = Date()
-        Task { await process(audio, target: target, releasedAt: releasedAt) }
+        let rawCapture = keepDictations ? recorder.lastRaw : []
+        Task { await process(audio, raw: rawCapture, target: target, releasedAt: releasedAt) }
     }
 
     static func rms(_ a: [Float]) -> Float {
@@ -373,7 +374,8 @@ final class DictationController {
 
     // MARK: - Traitement
 
-    private func process(_ audio: [Float], target: NSRunningApplication?, releasedAt: Date) async {
+    private func process(_ audio: [Float], raw rawCapture: [Float] = [], target: NSRunningApplication?,
+                         releasedAt: Date) async {
         defer { state = .ready }
         let s = settings
         let raw: String
@@ -446,6 +448,41 @@ final class DictationController {
         let before = cursorContext(target: target)
         text = pipeline.adaptToCursor(text, before: before, settings: eff)
         insert(text, target: target, releasedAt: releasedAt, isMacro: false)
+        if !rawCapture.isEmpty {
+            archiveDictation(rawCapture, segments: [.init(debut: 0, fin: rawCapture.count, brut: raw, texte: text)],
+                             app: target?.localizedName)
+        }
+    }
+
+    // MARK: - Dictées gardées (comptes rendus corrigés dans un autre logiciel)
+
+    /// Garder l'audio et le texte de chaque dictée quelques jours, pour les
+    /// associer au compte rendu corrigé ailleurs (atelier).
+    var keepDictations: Bool {
+        get { UserDefaults.standard.bool(forKey: "atelier.garderDictees") }
+        set {
+            UserDefaults.standard.set(newValue, forKey: "atelier.garderDictees")
+            if !newValue { trainingStore.purgeArchivedDictations(olderThanDays: 0) }
+        }
+    }
+
+    /// Durée de conservation des dictées gardées (jours).
+    var keepDictationDays: Int {
+        get { max(1, UserDefaults.standard.object(forKey: "atelier.garderJours") as? Int ?? 7) }
+        set { UserDefaults.standard.set(max(1, min(30, newValue)), forKey: "atelier.garderJours") }
+    }
+
+    let trainingStore = TrainingStore(root: ConfigStore.trainingDirectory)
+
+    private func archiveDictation(_ raw: [Float], segments: [ArchivedDictation.Segment], app: String?) {
+        guard keepDictations, !segments.isEmpty else { return }
+        let d = ArchivedDictation(duree: Double(raw.count) / 16_000, application: app, segments: segments)
+        let store = trainingStore
+        let days = keepDictationDays
+        Task.detached(priority: .utility) {
+            try? store.archiveDictation(d, audio: raw)
+            store.purgeArchivedDictations(olderThanDays: days)
+        }
     }
 
     /// Texte avant le curseur : via l'accessibilité, sinon d'après la dernière
@@ -531,6 +568,8 @@ final class DictationController {
         var blocked = false
         var timer: Timer?
         var lastSegmentAt = Date()
+        /// Morceaux insérés (position dans l'audio, textes) : dictée gardée
+        var segments: [ArchivedDictation.Segment] = []
 
         init(target: NSRunningApplication?, segmenter: SpeechSegmenter, pipeline: TextPipeline, eff: EffectiveSettings) {
             self.target = target
@@ -565,11 +604,12 @@ final class DictationController {
         let audio = recorder.liveAudio(from: st.cursor)
         if let cut = st.segmenter.nextCut(audio) {
             let segment = Array(audio[..<cut])
+            let start = st.cursor
             st.cursor += cut
             st.previewedAt = 0
             st.busy = true
             Task {
-                await streamSegment(segment, st)
+                await streamSegment(segment, start: start, st)
                 st.busy = false
             }
         } else if settings.dicteeContinue.apercu, audio.count - st.previewedAt >= 12_000,
@@ -600,7 +640,7 @@ final class DictationController {
     }
 
     /// Transcrit un morceau et l'insère à la suite.
-    private func streamSegment(_ segment: [Float], _ st: StreamSession) async {
+    private func streamSegment(_ segment: [Float], start: Int, _ st: StreamSession) async {
         guard segment.count >= 4_800, st.segmenter.hasSpeech(segment) else { return }
         let raw: String
         do {
@@ -634,6 +674,7 @@ final class DictationController {
         guard !text.trimmingCharacters(in: .whitespaces).isEmpty else { return }
         text = st.pipeline.adaptToCursor(text, before: st.context, settings: st.eff)
         streamInsert(text, st, isMacro: false)
+        st.segments.append(.init(debut: start, fin: start + segment.count, brut: raw, texte: text))
     }
 
     private func streamInsert(_ text: String, _ st: StreamSession, isMacro: Bool) {
@@ -667,6 +708,7 @@ final class DictationController {
         guard let st = stream else { return }
         st.timer?.invalidate()
         _ = recorder.end()
+        let rawCapture = keepDictations ? recorder.lastRaw : []
         hud.stopLevel()
         if settings.general.sons { NSSound(named: "Pop")?.play() }
         let releasedAt = Date()
@@ -678,14 +720,19 @@ final class DictationController {
         }
         let all = recorder.lastStream
         let tail = st.cursor < all.count ? Array(all[st.cursor...]) : []
+        let tailStart = st.cursor
         state = .processing
         hud.show(.transcribing, st.text.isEmpty ? "Transcription…" : "Dernière phrase…")
         Task {
             // Attendre le morceau (ou l'aperçu) en cours : l'ordre est conservé
             while st.busy { try? await Task.sleep(nanoseconds: 20_000_000) }
-            await streamSegment(tail, st)
+            await streamSegment(tail, start: tailStart, st)
             stream = nil
             state = .ready
+            if !rawCapture.isEmpty {
+                archiveDictation(rawCapture, segments: st.segments.filter { $0.fin <= rawCapture.count },
+                                 app: st.target?.localizedName)
+            }
             if st.text.isEmpty {
                 hud.show(.info, "Rien entendu", autoHide: 1.2)
                 return
@@ -833,6 +880,17 @@ final class DictationController {
 
     /// Corrige et met en forme le texte sélectionné dans l'application au
     /// premier plan, puis le remplace.
+    /// Texte sélectionné dans l'application au premier plan (accessibilité,
+    /// sinon copie Cmd+C en préservant le presse-papiers).
+    func selectedTextInFrontApp() async -> String? {
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        var selected = AccessibilityBridge.selectedText() ?? ""
+        if selected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            selected = await injector.copySelection() ?? ""
+        }
+        return selected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : selected
+    }
+
     func correctSelection() {
         guard state == .ready else { return }
         guard settings.iaExterne.actif else {
