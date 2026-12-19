@@ -148,3 +148,61 @@ extension SpeechSegmenter {
         return out
     }
 }
+
+/// Longueur maximale de texte que Whisper (WhisperKit) peut produire pour
+/// une fenêtre audio : le décodeur dispose de 224 positions, partagées entre
+/// l'amorce (vocabulaire, 111 jetons au plus), les 4 jetons de préfixe
+/// (début, langue, tâche, sans horodatage) et le texte. Avec un vocabulaire
+/// complet il reste ~108 jetons, soit 60 à 70 mots : une lecture plus longue
+/// serait tronquée. On découpe donc l'audio aux pauses en morceaux assez
+/// courts pour tenir dans ce budget.
+public enum DecodeBudget {
+    public static let context = 224
+    public static let maxPrompt = context / 2 - 1
+    static let prefix = 4
+
+    /// Jetons de texte disponibles pour une amorce de `promptTokens` jetons.
+    public static func textTokens(promptTokens: Int) -> Int {
+        let p = min(max(0, promptTokens), maxPrompt)
+        return context - 1 - prefix - (p > 0 ? p + 1 : 0)
+    }
+
+    /// Durée (s) maximale d'un morceau pour ce budget : dictée rapide avec
+    /// ponctuation dictée ≈ 6 jetons par seconde, marge comprise.
+    public static func maxSeconds(textTokens: Int) -> Double {
+        min(25, max(6, Double(textTokens) / 6))
+    }
+
+    /// Vrai si la sortie a probablement été coupée par la limite.
+    public static func looksTruncated(producedTokens: Int, textTokens: Int) -> Bool {
+        producedTokens >= textTokens - 3
+    }
+}
+
+extension SpeechSegmenter {
+    /// Point de coupure le plus calme (lissé sur 100 ms) entre 30 % et 70 %
+    /// du morceau, en échantillons depuis son début.
+    public static func quietestCut(_ x: ArraySlice<Float>) -> Int {
+        let levels = frameLevels(x)
+        guard levels.count > 10 else { return x.count / 2 }
+        let from = levels.count * 3 / 10, to = max(from + 1, levels.count * 7 / 10)
+        var best = (from + to) / 2, bestLevel = Float.greatestFiniteMagnitude
+        for f in from..<to {
+            let lo = max(0, f - 2), hi = min(levels.count, f + 3)
+            let m = levels[lo..<hi].reduce(0, +) / Float(hi - lo)
+            if m < bestLevel { bestLevel = m; best = f }
+        }
+        return best * frame
+    }
+
+    /// Morceaux à transcrire séparément pour ne pas dépasser le budget de
+    /// texte de Whisper (coupés aux pauses).
+    public static func decodeChunks(_ audio: [Float], textTokens: Int) -> [Range<Int>] {
+        let maxS = DecodeBudget.maxSeconds(textTokens: textTokens)
+        guard Double(audio.count) / Double(sampleRate) > maxS else {
+            return audio.isEmpty ? [] : [0..<audio.count]
+        }
+        let seg = SpeechSegmenter(pauseMs: 400, maxSeconds: maxS * 0.8)
+        return seg.split(audio, minSeconds: min(6, maxS * 0.5), maxSeconds: maxS)
+    }
+}

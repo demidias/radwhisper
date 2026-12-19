@@ -1,5 +1,6 @@
 import CoreML
 import Foundation
+import RadWhisperCore
 import WhisperKit
 
 public enum TranscriberError: LocalizedError {
@@ -140,12 +141,40 @@ public actor Transcriber {
     }
 
     /// - Parameter samples: audio mono 16 kHz, Float32.
+    ///
+    /// Le texte que Whisper peut produire par fenêtre est limité (voir
+    /// `DecodeBudget`) : un long enregistrement est découpé aux pauses, et un
+    /// morceau dont la sortie atteint la limite est recoupé en deux.
     public func transcribe(_ samples: [Float], language: String, prompt: String?) async throws -> String {
         guard let p = pipe else { throw TranscriberError.notLoaded }
-        let results = try await p.transcribe(
-            audioArray: samples,
-            decodeOptions: Self.options(language: language, prompt: prompt, pipe: p))
-        return results.map(\.text).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        let options = Self.options(language: language, prompt: prompt, pipe: p)
+        let budget = DecodeBudget.textTokens(promptTokens: options.promptTokens?.count ?? 0)
+        let special = p.tokenizer?.specialTokens.specialTokenBegin ?? Int.max
+        var parts: [String] = []
+        for r in SpeechSegmenter.decodeChunks(samples, textTokens: budget) {
+            let t = try await decode(Array(samples[r]), pipe: p, options: options,
+                                     budget: budget, special: special, depth: 0)
+            if !t.isEmpty { parts.append(t) }
+        }
+        return parts.joined(separator: " ")
+    }
+
+    private func decode(_ audio: [Float], pipe p: WhisperKit, options: DecodingOptions,
+                        budget: Int, special: Int, depth: Int) async throws -> String {
+        let results = try await p.transcribe(audioArray: audio, decodeOptions: options)
+        let text = results.map(\.text).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        // Plus long qu'une fenêtre : WhisperKit l'a déjà découpé lui-même
+        guard depth < 3, audio.count >= 4 * 16_000, audio.count <= 30 * 16_000 else { return text }
+        let produced = results.reduce(0) { n, r in
+            n + r.segments.reduce(0) { $0 + $1.tokens.filter { $0 < special }.count }
+        }
+        guard DecodeBudget.looksTruncated(producedTokens: produced, textTokens: budget) else { return text }
+        let cut = SpeechSegmenter.quietestCut(audio[...])
+        let a = try await decode(Array(audio[..<cut]), pipe: p, options: options,
+                                 budget: budget, special: special, depth: depth + 1)
+        let b = try await decode(Array(audio[cut...]), pipe: p, options: options,
+                                 budget: budget, special: special, depth: depth + 1)
+        return [a, b].filter { !$0.isEmpty }.joined(separator: " ")
     }
 
     /// Charge un fichier audio (wav, m4a, aiff…) en mono 16 kHz.

@@ -78,6 +78,9 @@ func runAll() {
     run("Stream.coupureForcee") { try StreamTests().coupureForcee() }
     run("Stream.detectionDeParole") { StreamTests().detectionDeParole() }
     run("Stream.amorce") { StreamTests().amorce() }
+    run("DecodeBudget.budget") { DecodeBudgetTests().budget() }
+    run("DecodeBudget.decoupageLectureLongue") { DecodeBudgetTests().decoupageLectureLongue() }
+    run("DecodeBudget.coupureAuCalme") { DecodeBudgetTests().coupureAuCalme() }
     run("Audio.fftAllerRetour") { AudioTests().fftAllerRetour() }
     run("Audio.passeHaut") { AudioTests().passeHaut() }
     run("Audio.reductionBruit") { AudioTests().reductionBruit() }
